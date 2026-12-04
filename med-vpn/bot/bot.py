@@ -2,7 +2,7 @@ import asyncio
 import logging
 from html import escape
 from aiogram.exceptions import TelegramBadRequest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -38,6 +38,7 @@ router.message.filter(F.chat.type == "private")
 router.callback_query.filter(F.message.chat.type == "private")
 
 PAGE_SIZE = 30
+_ACCESS_LOCK = asyncio.Lock()
 
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
@@ -173,20 +174,15 @@ async def _handle_status(bot: Bot, chat_id: int, telegram_id: int) -> None:
         reply_markup=kb.account_menu() if ux.has_access(client) else kb.main_menu(_is_admin(telegram_id)))
 
 
-async def _handle_revoke(bot: Bot, chat_id: int, telegram_id: int) -> None:
-    client = db.revoke_client(telegram_id)
-    if not client:
-        await bot.send_message(chat_id, "У вас нет активной ссылки.", reply_markup=kb.main_menu(_is_admin(telegram_id)))
-        return
+async def _handle_revoke(bot,chat_id,telegram_id):
     try:
-        hysteria.remove_user(client.username)
-    except hysteria.HysteriaError:
-        log.exception("Failed to remove client %s from Hysteria", client.username)
-    await bot.send_message(
-        chat_id,
-        "Доступ отключён. Нажмите «💳 Тарифы», чтобы оформить подписку снова.",
-        reply_markup=kb.main_menu(_is_admin(telegram_id)),
-    )
+        changed=await _revoke_access(telegram_id)
+    except (hysteria.HysteriaError,OSError):
+        await bot.send_message(chat_id,"⚠️ Сервер не подтвердил отключение. Попробуйте снова или обратитесь в поддержку.",
+                               reply_markup=kb.account_menu())
+        return
+    await bot.send_message(chat_id,"Доступ отключён." if changed else "Активного доступа нет.",
+                           reply_markup=kb.main_menu(_is_admin(telegram_id)))
 
 
 async def _send_referral(bot: Bot, chat_id: int, telegram_id: int) -> None:
@@ -208,26 +204,48 @@ async def _send_referral(bot: Bot, chat_id: int, telegram_id: int) -> None:
         reply_markup=kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@")))
 
 
-async def _grant_subscription(
-    bot: Bot,
-    telegram_id: int,
-    telegram_name: str | None,
-    plan: plans.Plan,
-    currency: str,
-    amount: float,
-) -> db.Client:
-    client = db.get_active_client(telegram_id)
-    if not client:
-        username, password = hysteria.generate_credentials(telegram_id)
-        hysteria.add_user(username, password)
-        client = db.create_client(
-            telegram_id=telegram_id, telegram_name=telegram_name, username=username, password=password
-        )
-    db.extend_expiry(telegram_id, plan.months)
-    db.record_purchase(telegram_id, amount, currency)
-    updated = db.get_active_client(telegram_id)
-    assert updated is not None
-    return updated
+async def _grant_subscription(bot,telegram_id,telegram_name,plan,currency,amount,charge_id=None):
+    async with _ACCESS_LOCK:
+        if charge_id and db.receipt_applied(charge_id):
+            return db.get_active_client(telegram_id)
+        client=db.get_active_client(telegram_id)
+        if not client:
+            username,password=hysteria.generate_credentials(telegram_id)
+            await _backend_call(hysteria.add_user,username,password)
+            db.create_client(telegram_id,telegram_name,username,password)
+        db.apply_subscription(telegram_id,plan.months,amount,currency,charge_id)
+        updated=db.get_active_client(telegram_id)
+        assert updated is not None
+        return updated
+
+async def _backend_call(function,*args):
+    task=asyncio.create_task(asyncio.to_thread(function,*args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Keep the access lock until the worker has finished changing server state.
+        try:
+            await task
+        finally:
+            raise
+
+async def _revoke_access(telegram_id,expired_only=False,free_only=False):
+    async with _ACCESS_LOCK:
+        client=db.get_active_client(telegram_id)
+        if client is None:
+            return False
+        if expired_only:
+            try:
+                expiry=datetime.fromisoformat(client.expires_at or "")
+                if expiry.tzinfo is None or expiry>datetime.now(timezone.utc):
+                    return False
+            except ValueError:
+                return False
+        if free_only and client.expires_at is not None:
+            return False
+        await _backend_call(hysteria.remove_user,client.username)
+        db.revoke_client(telegram_id)
+        return True
 
 
 async def _send_admin_stats(bot: Bot, chat_id: int) -> None:
@@ -335,23 +353,19 @@ async def cmd_admin_list(message: Message) -> None:
 
 
 @router.message(Command("admin_revoke"))
-async def cmd_admin_revoke(message: Message) -> None:
+async def cmd_admin_revoke(message):
     if not _is_admin(message.from_user.id):
         return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].isdigit():
         await message.answer("Использование: /admin_revoke <telegram_id>")
         return
-    target_id = int(parts[1])
-    client = db.revoke_client(target_id)
-    if not client:
-        await message.answer("У этого пользователя нет активной ссылки.")
-        return
     try:
-        hysteria.remove_user(client.username)
-    except hysteria.HysteriaError:
-        log.exception("Failed to remove client %s from Hysteria", client.username)
-    await message.answer(f"Доступ пользователя {target_id} отозван.")
+        changed=await _revoke_access(int(parts[1]))
+    except (hysteria.HysteriaError,OSError):
+        await message.answer("⚠️ Сервер не подтвердил отключение; БД не отозвана.")
+        return
+    await message.answer("Доступ отозван." if changed else "Активного доступа нет.")
 
 
 @router.message(Command("admin_grant"))
@@ -457,10 +471,12 @@ async def cb_admin_reset_free_confirm(callback: CallbackQuery) -> None:
     notify_failed = 0
     for client in clients:
         try:
-            hysteria.remove_user(client.username)
-        except hysteria.HysteriaError:
-            log.exception("Failed to remove client %s from Hysteria during bulk reset", client.username)
-        db.revoke_client(client.telegram_id)
+            changed=await _revoke_access(client.telegram_id,free_only=True)
+        except (hysteria.HysteriaError,OSError):
+            log.error("Free access revocation pending for %s",client.telegram_id)
+            continue
+        if not changed:
+            continue
         reset_count += 1
         try:
             await callback.bot.send_message(client.telegram_id, RESET_FREE_NOTICE)
@@ -526,6 +542,15 @@ async def on_successful_payment(message: Message) -> None:
         await message.answer("Оплата требует проверки. Обратитесь в поддержку.")
         return
     telegram_id = message.from_user.id
+    try:
+        already_applied=db.register_receipt(payment.telegram_payment_charge_id,telegram_id,
+                                            plan.key,payment.total_amount,payment.currency)
+    except ValueError:
+        await message.answer("Платёж требует проверки в поддержке.")
+        return
+    if already_applied:
+        await message.answer("Этот платёж уже учтён. Дни и бонусы повторно не начислены.")
+        return
 
     try:
         client = await _grant_subscription(
@@ -535,12 +560,16 @@ async def on_successful_payment(message: Message) -> None:
             plan,
             currency="XTR",
             amount=message.successful_payment.total_amount,
+            charge_id=payment.telegram_payment_charge_id,
         )
     except hysteria.HysteriaError as exc:
         log.exception("Failed to provision client after Stars payment for %s", telegram_id)
-        await message.answer(f"⚠️ Оплата прошла, но не удалось выдать доступ автоматически: {exc}. Напишите в поддержку.")
+        await message.answer("⚠️ Платёж сохранён, но сервер пока не выдал доступ. Обратитесь в поддержку.")
         return
 
+    if client is None:
+        await message.answer("Платёж уже учтён; доступ был отозван. Обратитесь в поддержку.")
+        return
     await message.answer(f"✅ Оплата получена! Подписка «{plan.label}» активна до {_fmt_dt(client.expires_at)}.")
     await _handle_myconfig(message.bot, message.chat.id, client.telegram_id, message.from_user.username)
 
@@ -809,25 +838,23 @@ async def _set_commands(bot: Bot) -> None:
             log.exception("Failed to set admin commands for %s", admin_id)
 
 
-async def _expiry_sweep(bot: Bot) -> None:
+async def _expiry_sweep(bot):
     while True:
         try:
             for client in db.list_expired_clients():
                 try:
-                    hysteria.remove_user(client.username)
-                except hysteria.HysteriaError:
-                    log.exception("Failed to remove expired client %s from Hysteria", client.username)
-                db.revoke_client(client.telegram_id)
-                try:
-                    await bot.send_message(
-                        client.telegram_id,
-                        f"⛔ Ваша подписка {settings.service_name} истекла. Оформите новую через /subscribe.",
-                    )
-                except Exception:
-                    log.exception("Failed to notify %s about expired subscription", client.telegram_id)
+                    changed=await _revoke_access(client.telegram_id,expired_only=True)
+                except (hysteria.HysteriaError,OSError):
+                    log.error("Expired access revocation pending for %s",client.telegram_id)
+                    continue
+                if changed:
+                    try:
+                        await bot.send_message(client.telegram_id,"⛔ Подписка истекла. Продление: /subscribe.")
+                    except Exception:
+                        log.warning("Expiry notice not delivered to %s",client.telegram_id)
         except Exception:
-            log.exception("Expiry sweep failed")
-        await asyncio.sleep(3600)
+            log.error("Expiry sweep failed")
+        await asyncio.sleep(60)
 
 
 async def main() -> None:
