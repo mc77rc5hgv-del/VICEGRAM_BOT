@@ -5,16 +5,16 @@ import ux
 
 
 def main_menu(is_admin: bool, has_access: bool = False) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text="🔌 Подключить VPN", callback_data="myconfig")],
-        [InlineKeyboardButton(text="🌍 Режим маршрутизации", callback_data="routing")],
-        [InlineKeyboardButton(text="👤 Мой доступ", callback_data="status")],
-        [InlineKeyboardButton(text="💳 Продлить подписку" if has_access else "💳 Выбрать тариф", callback_data="plans")],
-        [InlineKeyboardButton(text="💰 Пригласить друзей", callback_data="referral"),
-         InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")],
+    rows=[
+        [InlineKeyboardButton(text="🔌 Подключить VPN",callback_data="myconfig",style="primary")],
+        [InlineKeyboardButton(text="💳 Продлить подписку" if has_access else "💳 Выбрать тариф",
+                              callback_data="plans",style="success")],
+        [InlineKeyboardButton(text="👤 Личный кабинет",callback_data="status"),
+         InlineKeyboardButton(text="🎁 Пригласить друзей",callback_data="referral")],
+        [InlineKeyboardButton(text="💬 Помощь",callback_data="support")],
     ]
     if is_admin:
-        rows.append([InlineKeyboardButton(text="🛠 Админ-панель", callback_data="admin_menu")])
+        rows.append([InlineKeyboardButton(text="📊 Центр управления",callback_data="admin_menu",style="primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def connection_menu(uri: str) -> InlineKeyboardMarkup:
@@ -46,7 +46,9 @@ def support_menu(url: str) -> InlineKeyboardMarkup:
 def account_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔌 Подключить VPN", callback_data="myconfig")],
-        [InlineKeyboardButton(text="💳 Продлить подписку", callback_data="plans")],
+        [InlineKeyboardButton(text="💳 Продлить подписку",callback_data="plans",style="success")],
+        [InlineKeyboardButton(text="🧾 Мои платежи",callback_data="purchase_history"),
+         InlineKeyboardButton(text="🌍 Маршрутизация",callback_data="routing")],
         [InlineKeyboardButton(text="🚫 Отозвать доступ", callback_data="revoke")],
         [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
     ])
@@ -104,7 +106,7 @@ def reset_free_confirm(count: int) -> InlineKeyboardMarkup:
 def revoke_confirm() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="✅ Да, отключить", callback_data="revoke_confirm"),
+            InlineKeyboardButton(text="✅ Да, отключить",style="danger",callback_data="revoke_confirm"),
             InlineKeyboardButton(text="Отмена", callback_data="main_menu"),
         ]
     ])

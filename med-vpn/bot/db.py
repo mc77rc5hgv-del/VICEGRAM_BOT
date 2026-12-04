@@ -1,4 +1,5 @@
 import sqlite3
+import math
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -55,6 +56,7 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(clients)").fetchall()}
         if "expires_at" not in cols:
             conn.execute("ALTER TABLE clients ADD COLUMN expires_at TEXT")
+        conn.executescript(_RECEIPTS_SCHEMA)
 
 
 @dataclass
@@ -127,7 +129,7 @@ def extend_expiry(telegram_id: int, months: int) -> str:
     if client and client.expires_at:
         try:
             current = datetime.fromisoformat(client.expires_at)
-            if current > now:
+            if current.tzinfo is not None and current > now:
                 base = current
         except ValueError:
             pass
@@ -247,6 +249,12 @@ def referral_stats(telegram_id: int) -> dict:
 
 
 def record_purchase(telegram_id: int, amount: float, currency: str) -> dict:
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("Purchase amount must be positive and finite")
+    if currency not in ("RUB", "XTR"):
+        raise ValueError("Unsupported purchase currency")
+    if currency == "XTR" and amount != int(amount):
+        raise ValueError("Stars amount must be integral")
     user = get_user(telegram_id)
     referrer_id = user.referred_by if user else None
     commission = round(amount * settings.referral_commission_rate, 2) if referrer_id else 0.0
@@ -308,3 +316,79 @@ def referral_earnings(telegram_id: int) -> dict[str, float]:
         return {row["currency"]: row["total"] for row in conn.execute(
             "SELECT currency,SUM(commission) AS total FROM purchases WHERE referrer_id = ? GROUP BY currency",
             (telegram_id,))}
+
+_RECEIPTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS payment_receipts (
+ charge_id TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL, plan_key TEXT NOT NULL,
+ amount INTEGER NOT NULL, currency TEXT NOT NULL, received_at TEXT NOT NULL, applied_at TEXT
+);
+"""
+def register_receipt(charge_id,telegram_id,plan_key,amount,currency):
+    if not charge_id or len(charge_id)>512 or currency!="XTR" or type(amount) is not int or amount<=0:
+        raise ValueError("Invalid payment receipt")
+    now=datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT * FROM payment_receipts WHERE charge_id=?",(charge_id,)).fetchone()
+        if row:
+            if (row["telegram_id"],row["plan_key"],row["amount"],row["currency"])!=(telegram_id,plan_key,amount,currency):
+                raise ValueError("Receipt does not match payment")
+            return bool(row["applied_at"])
+        conn.execute("INSERT INTO payment_receipts VALUES(?,?,?,?,?,?,NULL)",
+                     (charge_id,telegram_id,plan_key,amount,currency,now))
+    return False
+
+def apply_subscription(telegram_id,months,amount,currency,charge_id=None):
+    if months not in (1,3,6,12) or not math.isfinite(amount) or amount<=0:
+        raise ValueError("Invalid subscription")
+    if currency not in ("RUB","XTR") or (currency=="XTR" and amount!=int(amount)):
+        raise ValueError("Invalid currency or Stars amount")
+    now=datetime.now(timezone.utc)
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if charge_id:
+            receipt=conn.execute("SELECT * FROM payment_receipts WHERE charge_id=?",(charge_id,)).fetchone()
+            if receipt is None or (receipt["telegram_id"],receipt["amount"],receipt["currency"])!=(telegram_id,amount,currency):
+                raise ValueError("Missing or mismatched receipt")
+            if receipt["applied_at"]:
+                return False
+            if receipt["plan_key"]!=str(months)+"m":
+                raise ValueError("Receipt plan mismatch")
+        client=conn.execute("SELECT * FROM clients WHERE telegram_id=? AND revoked_at IS NULL",(telegram_id,)).fetchone()
+        if client is None:
+            raise ValueError("Provisioned active client required")
+        base=now
+        if client["expires_at"]:
+            try:
+                current=datetime.fromisoformat(client["expires_at"])
+                if current.tzinfo is not None and current>now: base=current
+            except ValueError:
+                pass
+        user=conn.execute("SELECT referred_by FROM users WHERE telegram_id=?",(telegram_id,)).fetchone()
+        referrer=user["referred_by"] if user else None
+        commission=round(amount*settings.referral_commission_rate,2) if referrer else 0
+        stamp=now.isoformat()
+        conn.execute("UPDATE clients SET expires_at=? WHERE telegram_id=?",
+                     ((base+timedelta(days=30*months)).isoformat(),telegram_id))
+        conn.execute("""INSERT INTO purchases(telegram_id,amount,currency,commission,referrer_id,created_at)
+                     VALUES(?,?,?,?,?,?)""",(telegram_id,amount,currency,commission,referrer,stamp))
+        if referrer and commission>0:
+            conn.execute("""INSERT INTO users(telegram_id,balance,joined_at) VALUES(?,?,?)
+                ON CONFLICT(telegram_id) DO UPDATE SET balance=users.balance+excluded.balance""",
+                (referrer,commission,stamp))
+        if charge_id:
+            conn.execute("UPDATE payment_receipts SET applied_at=? WHERE charge_id=?",(stamp,charge_id))
+    return True
+
+def receipt_applied(charge_id):
+    with _connect() as conn:
+        row=conn.execute("SELECT applied_at FROM payment_receipts WHERE charge_id=?",(charge_id,)).fetchone()
+    return bool(row and row["applied_at"])
+
+def pending_receipts(telegram_id=None):
+    with _connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM payment_receipts WHERE applied_at IS NULL"+
+            (" AND telegram_id=?" if telegram_id is not None else "")+
+            " ORDER BY received_at LIMIT 20",
+            (telegram_id,) if telegram_id is not None else ())]
