@@ -66,6 +66,15 @@ class PaymentTests(unittest.TestCase):
                 db.record_purchase(1,amount,currency)
         self.assertEqual(db.purchase_history(1),[])
 
+    def test_pending_receipt_can_be_retried_without_second_purchase(self):
+        db.register_receipt("pending",1,"1m",150,"XTR")
+        self.assertEqual(len(db.pending_receipts(1)),1)
+        self.assertFalse(db.pending_receipts(2))
+        db.apply_subscription(1,1,150,"XTR","pending")
+        self.assertFalse(db.pending_receipts(1))
+        self.assertFalse(db.apply_subscription(1,1,150,"XTR","pending"))
+        self.assertEqual(len(db.purchase_history(1)),1)
+
 class RevocationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.p=patch.object(bot,"_ACCESS_LOCK",asyncio.Lock()); self.p.start()

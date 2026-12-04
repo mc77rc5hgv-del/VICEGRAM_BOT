@@ -17,8 +17,7 @@ purchase, expiry, referral commission and applied receipt committed together.
 Concurrent grants serialize in SQLite; duplicate applied receipt cannot restore revoked access.
 Manual grants still represent a newly confirmed purchase. Existing historical payments lack
 charge IDs and cannot be deduplicated retroactively. Pending receipt count is shown to admin.
-A crash between server provisioning and DB changes still needs reconciliation; no automatic
-retry of a pending payment is introduced. Do not use /admin_grant to repair an already paid
+A crash between server provisioning and DB changes still needs reconciliation; admin can retry a saved pending payment through /admin_retry_payment ID without adding another purchase. Do not use /admin_grant to repair an already paid
 receipt without reconciling its purchase and receipt, as that records another purchase.
 
 Revocation: database is marked revoked only after the backend confirms restart.

@@ -45,3 +45,12 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
             connect.assert_not_called()
         allowed,_=await operations.router.message.check_root_filters(message)
         self.assertFalse(allowed)
+
+class BrandingTests(unittest.TestCase):
+    def test_header_is_usable_png(self):
+        import io,branding
+        from PIL import Image
+        image=Image.open(io.BytesIO(branding.welcome_png()))
+        self.assertEqual(image.size,(1200,420))
+        self.assertEqual(image.format,"PNG")
+        self.assertLess(len(branding.welcome_png()),500000)

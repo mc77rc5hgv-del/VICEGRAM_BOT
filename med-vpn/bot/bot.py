@@ -22,6 +22,7 @@ from aiogram.types import (
 
 import db
 import operations
+import branding
 import ux
 import routing_profiles
 import hysteria_backend as hysteria
@@ -54,6 +55,9 @@ USER_COMMANDS = [
 ]
 
 ADMIN_COMMANDS = USER_COMMANDS + [
+    BotCommand(command="admin",description="Центр управления"),
+    BotCommand(command="admin_find",description="Найти клиента"),
+    BotCommand(command="admin_retry_payment",description="Повторить активацию сохранённой оплаты"),
     BotCommand(command="admin_stats", description="Статистика (админ)"),
     BotCommand(command="admin_list", description="Список пользователей (админ)"),
     BotCommand(command="admin_revoke", description="Отключить пользователя по ID (админ)"),
@@ -110,8 +114,9 @@ def _fmt_dt(iso: str | None) -> str:
 
 async def _send_welcome(bot: Bot, chat_id: int, telegram_id: int) -> None:
     client = db.get_paid_client(telegram_id)
-    await bot.send_message(chat_id, ux.dashboard(settings.service_name, client),
-        reply_markup=kb.main_menu(_is_admin(telegram_id), ux.has_access(client)))
+    await bot.send_photo(chat_id,BufferedInputFile(branding.welcome_png(),filename="med-vpn-welcome.png"),
+        caption=ux.dashboard(settings.service_name,client),
+        reply_markup=kb.main_menu(_is_admin(telegram_id),ux.has_access(client)))
 
 
 async def _screen(callback: CallbackQuery, text: str, markup, parse_mode=None) -> None:
@@ -917,6 +922,34 @@ async def cb_routing_profile(callback: CallbackQuery) -> None:
     await callback.bot.send_photo(chat_id,
         BufferedInputFile(qr_png.read(), filename=f"med-vpn-{mode}-routing.png"),
         caption=f"{title}: импортируйте в Happ и проверьте активный профиль.")
+
+
+
+@router.message(Command("admin_retry_payment"))
+async def cmd_admin_retry_payment(message):
+    if not _is_admin(message.from_user.id):
+        return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].isdigit() or len(parts[1])>18:
+        await message.answer("Использование: /admin_retry_payment <telegram_id>")
+        return
+    rows=db.pending_receipts(int(parts[1]))
+    if not rows:
+        await message.answer("Нет сохранённых платежей, ожидающих активации.")
+        return
+    applied=0
+    for row in rows:
+        plan=plans.PLANS_BY_KEY.get(row["plan_key"])
+        if plan is None:
+            continue
+        try:
+            await _grant_subscription(message.bot,row["telegram_id"],None,plan,
+                                      row["currency"],row["amount"],row["charge_id"])
+        except (hysteria.HysteriaError,OSError,ValueError):
+            await message.answer("Сервер пока не подтвердил активацию. Платёж сохранён для повторной попытки.")
+            return
+        applied+=1
+    await message.answer(f"Обработано сохранённых платежей: {applied}. Повторная команда не начислит дни дважды.")
 
 
 if __name__ == "__main__":

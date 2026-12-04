@@ -84,6 +84,7 @@ def home():
       "Посещения учитываются с момента обновления.")
     return text,markup([[B(text="👥 Пользователи",callback_data="ops:users:all:0",style="primary")],
       [B(text="🧭 Журнал действий",callback_data="ops:events:0")],
+      [B(text="⏳ Оплаты к активации",callback_data="ops:pending")],
       [B(text="🔎 Поиск",callback_data="ops:find")],
       [B(text="⚙️ Администрирование",callback_data="ops:tools")],
       [B(text="← Главное меню",callback_data="main_menu")]])
@@ -150,13 +151,20 @@ async def callback(callback):
         buttons=[[B(text="↻ Обновить",callback_data="ops:events:0")]]
         if more: buttons.append([B(text="Ранее →",callback_data=f"ops:events:{rows[-1]['id']}")])
         buttons.append(back()); keys=markup(buttons)
+    elif p[1]=="pending":
+        rows=db.pending_receipts()
+        text="⏳ <b>Сохранённые Stars к активации</b>\n\n"+"\n\n".join(
+          f"Клиент {r['telegram_id']} · {r['amount']} XTR · {escape(r['plan_key'])}\n"
+          f"<code>/admin_retry_payment {r['telegram_id']}</code>" for r in rows)
+        if not rows: text+="Нет ожидающих платежей."
+        keys=markup([back()])
     elif p[1]=="find":
         text="🔎 <b>Поиск</b>\n\nОтправьте /admin_find ID или /admin_find @username."
         keys=markup([back()])
     elif p[1]=="tools":
         text=("⚙️ <b>Администрирование</b>\n\n/admin_grant ID тариф — выдать после оплаты\n"
           "/admin_revoke ID — отключить на сервере\n/admin_find ID — карточка клиента\n\n"
-          "Старые Stars без идентификатора требуют ручной сверки. "
+          "Для сохранённых Stars: /admin_retry_payment ID. Старые Stars без идентификатора требуют ручной сверки. "
           "Не записывайте покупку повторно для восстановления уже оплаченного доступа.")
         keys=markup([[B(text="Сброс бесплатных доступов",callback_data="admin_reset_free",style="danger")],back()])
     else:

@@ -384,3 +384,11 @@ def receipt_applied(charge_id):
     with _connect() as conn:
         row=conn.execute("SELECT applied_at FROM payment_receipts WHERE charge_id=?",(charge_id,)).fetchone()
     return bool(row and row["applied_at"])
+
+def pending_receipts(telegram_id=None):
+    with _connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM payment_receipts WHERE applied_at IS NULL"+
+            (" AND telegram_id=?" if telegram_id is not None else "")+
+            " ORDER BY received_at LIMIT 20",
+            (telegram_id,) if telegram_id is not None else ())]
