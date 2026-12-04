@@ -29,7 +29,14 @@ def _save_config(cfg: dict) -> None:
 
 
 def _restart_hysteria() -> None:
-    result = subprocess.run(["systemctl", "restart", "hysteria-server"], capture_output=True, text=True)
+    try:
+        _restart_hysteria_with_timeout()
+    except subprocess.TimeoutExpired as exc:
+        raise HysteriaError("Hysteria service command timed out") from exc
+
+
+def _restart_hysteria_with_timeout() -> None:
+    result = subprocess.run(["systemctl", "restart", "hysteria-server"], capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         result = subprocess.run(["systemctl", "restart", "hysteria-server@config"], capture_output=True, text=True)
         if result.returncode != 0:

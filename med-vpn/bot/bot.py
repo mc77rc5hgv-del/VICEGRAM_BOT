@@ -21,6 +21,7 @@ from aiogram.types import (
 )
 
 import db
+import operations
 import ux
 import routing_profiles
 import hysteria_backend as hysteria
@@ -248,24 +249,8 @@ async def _revoke_access(telegram_id,expired_only=False,free_only=False):
         return True
 
 
-async def _send_admin_stats(bot: Bot, chat_id: int) -> None:
-    s = db.stats()
-    revenue_lines = "\n".join(f"  {cur}: {total:.2f}" for cur, total in s["revenue"].items()) or "  —"
-    await bot.send_message(
-        chat_id,
-        "📊 *Статистика*\n\n"
-        f"Пользователей бота всего: {s['total_users']}\n"
-        f"Активных клиентов VPN: {s['active']}\n"
-        f"  — по подписке: {s['with_subscription']}\n"
-        f"  — бессрочных: {s['free_unlimited']}\n"
-        f"Отозвано/истекло: {s['revoked']}\n\n"
-        f"Покупок: {s['purchases_count']}\n"
-        f"Выручка:\n{revenue_lines}\n\n"
-        f"Начислено рефералам всего: {s['commission_total']:.2f}\n"
-        f"К выплате рефералам сейчас: {s['balance_owed']:.2f}",
-        parse_mode="Markdown",
-        reply_markup=kb.admin_menu(),
-    )
+async def _send_admin_stats(bot,chat_id):
+    await operations.show_home(bot,chat_id)
 
 
 async def _send_admin_list(bot: Bot, chat_id: int, offset: int) -> None:
@@ -809,7 +794,7 @@ async def cb_admin_menu(callback: CallbackQuery) -> None:
     await callback.answer()
     if not _is_admin(callback.from_user.id):
         return
-    await callback.message.answer("🛠 Админ-панель", reply_markup=kb.admin_menu())
+    await operations.show_home(callback.bot,callback.message.chat.id)
 
 
 @router.callback_query(F.data == "admin_stats")
@@ -859,9 +844,13 @@ async def _expiry_sweep(bot):
 
 async def main() -> None:
     db.init_db()
+    operations.init()
     bot = Bot(token=settings.bot_token)
     dp = Dispatcher()
+    dp.include_router(operations.router)
     dp.include_router(router)
+    dp.message.outer_middleware(operations.Activity())
+    dp.callback_query.outer_middleware(operations.Activity())
     await _set_commands(bot)
     asyncio.create_task(_expiry_sweep(bot))
     log.info("MED VPN bot starting")

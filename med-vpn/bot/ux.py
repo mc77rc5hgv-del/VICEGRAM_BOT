@@ -34,14 +34,17 @@ def has_access(client, now=None):
 
 def dashboard(service_name, client):
     if has_access(client):
-        until = (datetime.fromisoformat(client.expires_at).strftime("%d.%m.%Y %H:%M UTC")
-                 if client.expires_at else "без ограничения срока")
-        status = "🟢 Доступ активен\nСрок: " + until
-        action = "Нажмите «Подключить VPN», чтобы пройти инструкцию и получить ссылку и QR-код."
-    else:
-        status = "🔴 Подписка истекла" if client and client.expires_at else "⚪ Доступ пока не активирован"
-        action = "Выберите тариф. Если доступ уже оплачен — откройте поддержку."
-    return service_name + "\n\n" + status + "\n\n" + action
+        until=datetime.fromisoformat(client.expires_at).strftime("%d.%m.%Y %H:%M UTC")
+        return ("🛡 "+service_name+"\nВаш личный VPN-кабинет\n\n"
+            "🟢 ПОДПИСКА АКТИВНА\nДо "+until+"\n\n"
+            "Подключите устройство:\n1. Выберите устройство.\n2. Установите Happ.\n"
+            "3. Добавьте сервер и включите VPN.\n\n"
+            "Статус подписки не означает, что VPN сейчас включён.")
+    return ("🛡 "+service_name+"\nВаш личный VPN-кабинет\n\n"
+        "⚪ НАЧНИТЕ С ПОДПИСКИ\n\n1. Выберите срок и оплатите.\n"
+        "2. Установите Happ по инструкции.\n3. Добавьте сервер и включите VPN.\n\n"
+        "Уже оплатили? Поддержка поможет проверить платёж.")
+
 
 def guide(platform):
     device = PLATFORMS.get(platform)
