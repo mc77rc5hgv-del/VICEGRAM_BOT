@@ -1,4 +1,5 @@
 import sqlite3
+import math
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -127,7 +128,7 @@ def extend_expiry(telegram_id: int, months: int) -> str:
     if client and client.expires_at:
         try:
             current = datetime.fromisoformat(client.expires_at)
-            if current > now:
+            if current.tzinfo is not None and current > now:
                 base = current
         except ValueError:
             pass
@@ -247,6 +248,12 @@ def referral_stats(telegram_id: int) -> dict:
 
 
 def record_purchase(telegram_id: int, amount: float, currency: str) -> dict:
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("Purchase amount must be positive and finite")
+    if currency not in ("RUB", "XTR"):
+        raise ValueError("Unsupported purchase currency")
+    if currency == "XTR" and amount != int(amount):
+        raise ValueError("Stars amount must be integral")
     user = get_user(telegram_id)
     referrer_id = user.referred_by if user else None
     commission = round(amount * settings.referral_commission_rate, 2) if referrer_id else 0.0
