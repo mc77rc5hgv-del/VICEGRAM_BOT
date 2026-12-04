@@ -11,9 +11,9 @@ Snapshots are fetched on demand in parallel, not persisted. No cached offline de
 ## Enable on the existing VPS
 After updating the VPN branch and restarting the bot, run its existing venv:
 ```bash
-/opt/vicegram-bot-src/med-vpn/bot/venv/bin/python /opt/vicegram-bot-src/med-vpn/server/enable_stats.py
+systemd-run --unit=med-vpn-enable-stats --collect /opt/vicegram-bot-src/med-vpn/bot/venv/bin/python /opt/vicegram-bot-src/med-vpn/server/enable_stats.py
 ```
-This stops the bot if active, backs up current Hysteria YAML under /root/med-vpn-backups,
+The transient systemd task survives an SSH disconnection. Read its result with\n`journalctl -u med-vpn-enable-stats -n 15 --no-pager` and look for API_READY.\nIt stops the bot if active, backs up current Hysteria YAML under /root/med-vpn-backups,
 adds trafficStats with a generated secret and loopback listen 127.0.0.1:9999,
 atomically writes it and restarts the existing active Hysteria unit.
 It verifies authenticated /online before reporting API_READY. On failure it restores the YAML

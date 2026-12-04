@@ -105,11 +105,12 @@ async def nodes(offset=0):
     return "\n\n".join(lines),keys(buttons)
 
 def setup():
-    command="/opt/vicegram-bot-src/med-vpn/bot/venv/bin/python /opt/vicegram-bot-src/med-vpn/server/enable_stats.py"
+    command="systemd-run --unit=med-vpn-enable-stats --collect /opt/vicegram-bot-src/med-vpn/bot/venv/bin/python /opt/vicegram-bot-src/med-vpn/server/enable_stats.py"
     return ("⚙️ <b>Подключение API сессий</b>\n\n"
       "Для основного VPS выполните по SSH:\n<code>"+command+"</code>\n\n"
       "Скрипт сделает копию конфигурации, включит API на loopback и проверит его. "
       "Hysteria кратковременно перезапустится; текущие VPN-сессии могут переподключиться. "
-      "Пароли и API-ключи в чат не нужны.\n\n"
+      "Задача продолжится даже при обрыве SSH. "
+      "Результат: journalctl -u med-vpn-enable-stats -n 15 --no-pager.\n\n"
       "Для дополнительных узлов задайте MED_VPN_NODES_FILE по инструкции med-vpn/LIVE_SESSIONS.md.",
       keys([[B(text="← Серверы",callback_data="ops:nodes:0")],back()]))
