@@ -6,6 +6,7 @@ from aiogram import Router,F,BaseMiddleware
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery,InlineKeyboardButton as B,InlineKeyboardMarkup as K
 import db
+import network_views
 from config import settings
 router=Router(name="operations")
 router.message.filter(F.chat.type=="private",F.from_user.id.in_(settings.admin_ids))
@@ -80,9 +81,11 @@ def home():
       f"🟢 Оплаченные: {counts.get('paid',0)}\n⚪ Без подписки: {counts.get('visitor',0)}\n"
       f"🟠 Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}\n"
       f"⏳ Stars ожидают активации: {pending}\n\n<b>Покупки за всё время</b>\n{money}\n\n"
-      "Это подписки и действия в боте. Реальные VPN-сессии пока не подключены к панели. "
+      "Это подписки и действия в боте. Активные подключения смотрите в «VPN-сессии». "
       "Посещения учитываются с момента обновления.")
     return text,markup([[B(text="👥 Пользователи",callback_data="ops:users:all:0",style="primary")],
+      [B(text="📡 VPN-сессии",callback_data="ops:network:0"),
+       B(text="🌐 Серверы",callback_data="ops:nodes:0")],
       [B(text="🧭 Журнал действий",callback_data="ops:events:0")],
       [B(text="⏳ Оплаты к активации",callback_data="ops:pending")],
       [B(text="🔎 Поиск",callback_data="ops:find")],
@@ -104,7 +107,8 @@ def card(user):
       f"Последнее действие: {escape(r['last_seen'] or 'Нет данных после обновления')}\n"
       f"Действий: {r['interactions']}\n\n<b>Последние покупки</b>\n{payments}\n\n"
       "Сообщения, пароли и посещённые сайты не сохраняются в журнале.")
-    return text,markup([[B(text="← Пользователи",callback_data="ops:users:all:0")],back()])
+    return text,markup([[B(text="📡 VPN-сессии клиента",callback_data=f"ops:session:{user}",style="primary")],
+      [B(text="← Пользователи",callback_data="ops:users:all:0")],back()])
 @router.message(Command("admin_find"))
 async def find(message):
     parts=(message.text or "").split(maxsplit=1)
@@ -122,7 +126,16 @@ async def callback(callback):
     if callback.from_user.id not in settings.admin_ids: return
     await callback.answer()
     p=callback.data.split(":")
-    if p[1]=="users" and len(p)==4 and p[2] in FILTERS and p[3].isdigit():
+    if len(p)==3 and p[1] in ("network","nodes") and p[2].isdigit():
+        offset=min(int(p[2]),1000000)
+        text,keys=await (network_views.sessions(offset) if p[1]=="network" else network_views.nodes(offset))
+    elif len(p)==3 and p[1]=="session" and p[2].isdigit() and len(p[2])<=18:
+        text,keys=await network_views.user_session(int(p[2]))
+    elif len(p)==4 and p[1]=="node" and p[3].isdigit():
+        text,keys=await network_views.sessions(min(int(p[3]),1000000),p[2])
+    elif len(p)==2 and p[1]=="network_setup":
+        text,keys=network_views.setup()
+    elif p[1]=="users" and len(p)==4 and p[2] in FILTERS and p[3].isdigit():
         offset=min(int(p[3]),1000000)
         with db._connect() as c:
             rows=c.execute(QUERY+"SELECT * FROM accounts WHERE "+FILTERS[p[2]][1]+
