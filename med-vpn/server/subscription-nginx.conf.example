@@ -1,0 +1,17 @@
+# Replace sub.example.com and certificate paths with the actual domain.
+# Place inside the nginx http context; keep request URLs out of logs.
+server {
+    listen 443 ssl;
+    server_name sub.example.com;
+    ssl_certificate /etc/letsencrypt/live/sub.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sub.example.com/privkey.pem;
+    location ^~ /s/ {
+        access_log off;
+        error_log /dev/null;
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_cache off;
+    }
+    location / { return 404; }
+}

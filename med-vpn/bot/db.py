@@ -57,6 +57,7 @@ def init_db() -> None:
         if "expires_at" not in cols:
             conn.execute("ALTER TABLE clients ADD COLUMN expires_at TEXT")
         conn.executescript(_RECEIPTS_SCHEMA)
+        conn.executescript(_SUBSCRIPTION_SCHEMA)
 
 
 @dataclass
@@ -118,6 +119,8 @@ def revoke_client(telegram_id: int) -> Client | None:
             "UPDATE clients SET revoked_at = ? WHERE telegram_id = ?",
             (now, telegram_id),
         )
+        conn.execute("DELETE FROM subscription_tokens WHERE telegram_id=?",(telegram_id,))
+        conn.execute("DELETE FROM subscription_routes WHERE telegram_id=?",(telegram_id,))
     return client
 
 
@@ -392,3 +395,32 @@ def pending_receipts(telegram_id=None):
             (" AND telegram_id=?" if telegram_id is not None else "")+
             " ORDER BY received_at LIMIT 20",
             (telegram_id,) if telegram_id is not None else ())]
+
+_SUBSCRIPTION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS subscription_tokens (
+ telegram_id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS subscription_routes (
+ telegram_id INTEGER NOT NULL,node_id TEXT NOT NULL,uri TEXT NOT NULL,
+ PRIMARY KEY(telegram_id,node_id)
+);
+"""
+def subscription_token(telegram_id):
+    import secrets
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT token FROM subscription_tokens WHERE telegram_id=?",(telegram_id,)).fetchone()
+        if row: return row[0]
+        token=secrets.token_urlsafe(32)
+        conn.execute("INSERT INTO subscription_tokens VALUES(?,?)",(telegram_id,token))
+    return token
+
+def subscription_owner(token):
+    with _connect() as conn:
+        row=conn.execute("SELECT telegram_id FROM subscription_tokens WHERE token=?",(token,)).fetchone()
+    return row[0] if row else None
+
+def subscription_routes(telegram_id):
+    with _connect() as conn:
+        return {r["node_id"]:r["uri"] for r in conn.execute(
+            "SELECT node_id,uri FROM subscription_routes WHERE telegram_id=?",(telegram_id,))}
