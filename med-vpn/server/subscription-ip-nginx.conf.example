@@ -1,0 +1,27 @@
+# Example for the existing primary VPS. Validate port availability before installing.
+# Enable the port-80 block first, issue the certificate, then enable TLS.
+server {
+    listen 80;
+    server_name 87.199.204.114;
+    access_log off;
+    error_log /dev/null;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/med-vpn-acme-challenges;
+    }
+    location / { return 404; }
+}
+server {
+    listen 443 ssl;
+    server_name 87.199.204.114;
+    ssl_certificate /etc/med-vpn-acme/live/med-vpn-subscription/fullchain.pem;
+    ssl_certificate_key /etc/med-vpn-acme/live/med-vpn-subscription/privkey.pem;
+    location ^~ /s/ {
+        access_log off;
+        error_log /dev/null;
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_cache off;
+    }
+    location / { return 404; }
+}

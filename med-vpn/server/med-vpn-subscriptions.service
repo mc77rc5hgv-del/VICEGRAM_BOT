@@ -1,0 +1,18 @@
+[Unit]
+Description=MED VPN Happ subscription feed (loopback)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/vicegram-bot-src/med-vpn/bot
+EnvironmentFile=/opt/vicegram-bot-src/med-vpn/bot/.env
+ExecStart=/opt/vicegram-bot-src/med-vpn/bot/venv/bin/python subscription_server.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

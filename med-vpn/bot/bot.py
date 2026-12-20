@@ -21,6 +21,7 @@ from aiogram.types import (
 )
 
 import db
+import subscriptions
 import operations
 import branding
 import ux
@@ -145,7 +146,10 @@ async def _send_config(bot: Bot, chat_id: int, client: db.Client) -> None:
                                reply_markup=kb.plans_menu())
         return
     client = current
-    label = f"{settings.server_flag} {settings.service_name}"
+    if subscriptions.base_url():
+        await _send_subscription(bot,chat_id,client)
+        return
+    label = subscriptions.PRIMARY_TITLE
     uri = hysteria.build_hysteria_uri(client.username, client.password, label)
     await bot.send_message(
         chat_id,
@@ -950,6 +954,28 @@ async def cmd_admin_retry_payment(message):
             return
         applied+=1
     await message.answer(f"Обработано сохранённых платежей: {applied}. Повторная команда не начислит дни дважды.")
+
+
+
+async def _send_subscription(bot,chat_id,client):
+    # Rechecked by personal_url; revocation between onboarding and delivery is denied.
+    try:
+        url=subscriptions.personal_url(client.telegram_id)
+    except ValueError:
+        await bot.send_message(chat_id,"Подписка требует проверки. Обратитесь в поддержку.")
+        return
+    if not url: return
+    await bot.send_message(chat_id,
+        "<b>🛡 MED VPN · Личная подписка Happ</b>\n\n"
+        "Скопируйте ссылку и в Happ выберите добавление подписки из буфера обмена. "
+        "Появится профиль MED VPN со списком доступных вам серверов.\n\n"
+        f"<code>{escape(url)}</code>\n\n"
+        "При продлении ссылка сохраняется. Обновляйте подписку в Happ для нового списка серверов. "
+        "Личная ссылка открывает доступ к вашей конфигурации — никому её не пересылайте.",
+        parse_mode="HTML",reply_markup=kb.connection_menu(url))
+    png=config_to_qr_png(url)
+    await bot.send_photo(chat_id,BufferedInputFile(png.read(),filename="med-vpn-subscription.png"),
+                         caption="Личная подписка MED VPN для Happ.")
 
 
 if __name__ == "__main__":
