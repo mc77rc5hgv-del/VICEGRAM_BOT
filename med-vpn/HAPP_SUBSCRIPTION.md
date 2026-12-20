@@ -50,3 +50,39 @@ Removing a node from the subscription does not invalidate a previously copied no
 CI: stable token/renewal, revoke/recreate invalidation, metadata, disabled/unprovisioned
 node exclusion, URI validation, HTTP status/cache policy and non-disclosing error responses.
 Production Happ import and automatic refresh must be checked after DNS/TLS deployment.
+
+## No-domain HTTPS option for the primary VPS
+A domain purchase is optional. Publicly trusted IP certificates are available:
+https://letsencrypt.org/2026/03/11/shorter-certs-certbot
+These certificates last six days; deploy and test renewal before enabling the feed in the bot.
+The primary feed should stay on 87.199.204.114 because its service reads the current bot DB.
+31.77.128.106 is the new Finland VPN node, not a copy of the subscription database.
+
+Deployment order (not performed automatically here):
+1. Check TCP ports 80/443 availability and existing nginx sites. Hysteria UDP/443 can coexist
+   with nginx TCP/443, but an existing TCP listener/site must not be overwritten.
+2. Install nginx and a separate Certbot >=5.4 environment at /opt/med-vpn-acme.
+   Do not replace the bot's Python environment. Install standard dependencies only after checking
+   the actual Ubuntu version/package state.
+3. Create /var/lib/med-vpn-acme-challenges and enable ONLY the HTTP server block from
+   server/subscription-ip-nginx.conf.example. Make HTTP-01 challenges reachable from the internet.
+4. Obtain the IP certificate with a current Certbot using:
+   certonly --preferred-profile shortlived --webroot -w /var/lib/med-vpn-acme-challenges
+   --ip-address 87.199.204.114 --cert-name med-vpn-subscription
+   --config-dir /etc/med-vpn-acme --work-dir /var/lib/med-vpn-acme --logs-dir /var/log/med-vpn-acme
+   Complete account registration with the operator's contact details.
+   A staging rehearsal does not produce a trusted certificate; production import needs a
+   production certificate and validation without disabling TLS checks.
+5. Install med-vpn-subscriptions.service, then enable the TLS block only after the referenced
+   certificate files exist. Validate nginx -t before reload.
+6. Install med-vpn-reload-nginx as /usr/local/sbin/med-vpn-reload-nginx (root-owned, executable),
+   and the renewal service/timer under /etc/systemd/system.
+   Enable med-vpn-cert-renew.timer and verify its next run.
+   Run certbot renew --dry-run with the same cert-name/config/work/log directories.
+7. Verify HTTPS externally with OS certificate validation, response privacy headers and a paid
+   test account; import the URL into actual Happ and verify profile title, expiry and refresh.
+8. Only then set MED_VPN_SUBSCRIPTION_BASE_URL=https://87.199.204.114 and restart the bot.
+
+Do not use a self-signed HTTPS feed certificate or client TLS bypass flags.
+The existing pinned VPN certificate is independent and is not changed by feed TLS.
+Do not enable a Finland route until that user's credentials and expiry/revocation on Finland work.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew MED VPN subscription HTTPS certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/opt/med-vpn-acme/bin/certbot renew --quiet --cert-name med-vpn-subscription --config-dir /etc/med-vpn-acme --work-dir /var/lib/med-vpn-acme --logs-dir /var/log/med-vpn-acme --deploy-hook /usr/local/sbin/med-vpn-reload-nginx
