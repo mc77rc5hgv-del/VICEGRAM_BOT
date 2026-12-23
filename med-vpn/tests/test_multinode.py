@@ -185,3 +185,14 @@ class SessionRevocationTests(StoreFixture, unittest.IsolatedAsyncioTestCase):
                 self.assertCountEqual(seen[-1], ["tg1", "revoked"])
         finally:
             await server.close()
+
+class MigrationTests(unittest.TestCase):
+    def test_owner_credentials_and_expiry_are_preserved(self):
+        from install_edge_agent import migrate_owners
+        owners = migrate_owners({"auth": {"type": "userpass", "userpass": {
+            "_placeholder": "placeholder", "owner-fi-offline": PASSWORD}}}, {"owner-fi-offline": 2000})
+        self.assertEqual(owners, {"owner-fi-offline": {"password": PASSWORD, "expires": 2000}})
+    def test_unknown_static_accounts_are_not_silently_removed(self):
+        from install_edge_agent import migrate_owners
+        with self.assertRaises(ValueError):
+            migrate_owners({"auth": {"type": "userpass", "userpass": {"tg1": PASSWORD}}}, {})
