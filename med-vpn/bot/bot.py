@@ -22,6 +22,7 @@ from aiogram.types import (
 
 import db
 import subscriptions
+import multinode
 import operations
 import branding
 import ux
@@ -255,6 +256,11 @@ async def _revoke_access(telegram_id,expired_only=False,free_only=False):
             return False
         await _backend_call(hysteria.remove_user,client.username)
         db.revoke_client(telegram_id)
+        if multinode.enabled():
+            try:
+                await _backend_call(multinode.sync_once)
+            except (multinode.SyncError, ValueError):
+                log.error("Finland revocation sync pending; short lease will expire")
         return True
 
 
@@ -851,6 +857,15 @@ async def _expiry_sweep(bot):
         await asyncio.sleep(60)
 
 
+async def _edge_sync_loop():
+    while True:
+        try:
+            await _backend_call(multinode.sync_once)
+        except (multinode.SyncError, ValueError):
+            log.error("Finland access synchronization will retry")
+        await asyncio.sleep(30)
+
+
 async def main() -> None:
     db.init_db()
     operations.init()
@@ -862,6 +877,8 @@ async def main() -> None:
     dp.callback_query.outer_middleware(operations.Activity())
     await _set_commands(bot)
     asyncio.create_task(_expiry_sweep(bot))
+    if multinode.enabled():
+        asyncio.create_task(_edge_sync_loop())
     log.info("MED VPN bot starting")
     await dp.start_polling(bot)
 
@@ -958,6 +975,12 @@ async def cmd_admin_retry_payment(message):
 
 
 async def _send_subscription(bot,chat_id,client):
+    if multinode.enabled():
+        try:
+            await _backend_call(multinode.sync_once)
+        except (multinode.SyncError, ValueError):
+            await bot.send_message(chat_id,"Серверы готовят ваш доступ. Оплата сохранена. Повторите получение ссылки чуть позже.")
+            return
     # Rechecked by personal_url; revocation between onboarding and delivery is denied.
     try:
         url=subscriptions.personal_url(client.telegram_id)
