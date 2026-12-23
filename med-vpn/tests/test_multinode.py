@@ -53,7 +53,7 @@ class StoreTests(StoreFixture, unittest.TestCase):
         self.assertIn("MED", __import__("base64").b64decode(body.splitlines()[0].split("base64:")[1]).decode())
         self.assertNotIn("insecure", body)
     def test_correct_wrong_and_unicode_passwords(self):
-        self.assertEqual(self.store.authenticate("tg1:" + PASSWORD), "tg1")
+        self.assertEqual(self.store.authenticate("tg1:" + PASSWORD), edge.connection_id("tg1", PASSWORD))
         self.assertIsNone(self.store.authenticate("tg1:wrong"))
         self.assertIsNone(self.store.authenticate("tg1:пароль"))
     def test_snapshot_lease_expires_even_if_subscription_is_still_paid(self):
@@ -66,11 +66,12 @@ class StoreTests(StoreFixture, unittest.TestCase):
         self.assertIsNone(self.store.render("B" * 43))
         self.assertIsNone(self.store.render("../" + TOKEN))
     def test_removal_revokes_both_feed_and_auth(self):
-        self.assertTrue(self.store.authorized("tg1"))
+        identity = self.store.authenticate("tg1:" + PASSWORD)
+        self.assertTrue(self.store.authorized(identity))
         value = sample(issued=1010)
         value["users"] = []
         self.path.write_text(json.dumps(value))
-        self.assertFalse(self.store.authorized("tg1"))
+        self.assertFalse(self.store.authorized(identity))
         self.assertIsNone(self.store.render(TOKEN))
     def test_invalid_missing_or_corrupt_snapshot_fails_closed(self):
         for body in ("not json", json.dumps(sample(issued=float("nan")))):
@@ -81,7 +82,7 @@ class StoreTests(StoreFixture, unittest.TestCase):
     def test_owner_access_independent_of_control_lease_but_expires(self):
         self.owner_path.write_text(json.dumps({"owner-fi-offline": {"password": PASSWORD, "expires": 2000}}))
         self.now = 1800
-        self.assertEqual(self.store.authenticate("owner-fi-offline:" + PASSWORD), "owner-fi-offline")
+        self.assertEqual(self.store.authenticate("owner-fi-offline:" + PASSWORD), edge.connection_id("owner-fi-offline", PASSWORD))
         self.now = 2000
         self.assertFalse(self.store.authorized("owner-fi-offline"))
     def test_future_snapshot_is_not_accepted_by_reader(self):
@@ -126,7 +127,7 @@ class HttpTests(StoreFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 200); self.assertIn("no-store", r.headers["Cache-Control"])
         self.assertEqual((await self.public.post("/auth", json={"auth": "tg1:" + PASSWORD})).status, 404)
         r = await self.local.post("/auth", json={"auth": "tg1:" + PASSWORD})
-        self.assertEqual(await r.json(), {"ok": True, "id": "tg1"})
+        self.assertEqual(await r.json(), {"ok": True, "id": edge.connection_id("tg1", PASSWORD)})
         r = await self.local.post("/auth", json={"auth": "tg1:wrong"})
         self.assertEqual(await r.json(), {"ok": False, "id": ""})
     async def test_unknown_stale_and_errors_never_return_credentials(self):
@@ -168,7 +169,7 @@ class SessionRevocationTests(StoreFixture, unittest.IsolatedAsyncioTestCase):
         self.owner_path.write_text(json.dumps({"owner-fi-offline": {"password": PASSWORD, "expires": 2000}}))
         async def online(request):
             self.assertEqual(request.headers["Authorization"], "offline-stats-secret")
-            return web.json_response({"tg1": 1, "revoked": 1, "owner-fi-offline": 1})
+            return web.json_response({edge.connection_id("tg1", PASSWORD): 1, "revoked": 1, edge.connection_id("owner-fi-offline", PASSWORD): 1})
         async def kick(request):
             seen.append(await request.json())
             return web.Response()
@@ -182,7 +183,7 @@ class SessionRevocationTests(StoreFixture, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(seen[-1], ["revoked"])
                 self.now = 1400
                 self.assertEqual(await edge_agent.sweep(self.store, session, cfg), 2)
-                self.assertCountEqual(seen[-1], ["tg1", "revoked"])
+                self.assertCountEqual(seen[-1], [edge.connection_id("tg1", PASSWORD), "revoked"])
         finally:
             await server.close()
 
@@ -209,3 +210,22 @@ class DirectoryPermissionsTests(unittest.TestCase):
             finally:
                 os.umask(old)
             self.assertEqual(p.stat().st_mode & 0o777, 0o750)
+
+class CredentialGenerationTests(StoreFixture, unittest.TestCase):
+    def setUp(self): self.setup_store()
+    def tearDown(self): self.cleanup_store()
+    def test_reissued_credential_gets_a_different_session_identity(self):
+        old = self.store.authenticate("tg1:" + PASSWORD)
+        data = sample(expiry=1600)
+        password = "replacement-" + PASSWORD
+        data["users"][0]["password"] = password
+        data["users"][0]["primary_uri"] = uri(password=password)
+        self.path.write_text(json.dumps(data))
+        new = self.store.authenticate("tg1:" + password)
+        self.assertIsNotNone(new); self.assertNotEqual(old, new)
+        self.assertFalse(self.store.authorized(old))
+        self.assertTrue(self.store.authorized(new))
+    def test_renewal_preserves_the_session_identity(self):
+        old = self.store.authenticate("tg1:" + PASSWORD)
+        self.path.write_text(json.dumps(sample(issued=1010, expiry=1800)))
+        self.assertEqual(self.store.authenticate("tg1:" + PASSWORD), old)

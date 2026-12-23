@@ -18,6 +18,12 @@ USERNAME = re.compile(r"tg[1-9][0-9]{0,18}")
 NL_TITLE = "🇳🇱 Нидерланды · Амстердам"
 FI_TITLE = "🇫🇮 Финляндия · Хельсинки"
 
+def connection_id(username, password):
+    # Version the stats identity so a queued kick cannot target a replacement key.
+    generation = hashlib.sha256((username + ":" + password).encode()).hexdigest()[:16]
+    return username + "." + generation
+
+
 def number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -130,15 +136,19 @@ class Store:
                 return row
         return self.owner(username)
 
-    def authorized(self, username):
-        return self.row(username) is not None
+    def authorized(self, identity):
+        if not isinstance(identity, str) or "." not in identity:
+            return False
+        username = identity.rsplit(".", 1)[0]
+        row = self.row(username)
+        return bool(row and hmac.compare_digest(identity, connection_id(username, row["password"])))
 
     def authenticate(self, auth):
         if not isinstance(auth, str) or len(auth) > 512 or not auth.isascii() or ":" not in auth:
             return None
         username, password = auth.split(":", 1)
         row = self.row(username)
-        return username if row and hmac.compare_digest(row["password"], password) else None
+        return connection_id(username, password) if row and hmac.compare_digest(row["password"], password) else None
 
     def render(self, token):
         if not isinstance(token, str) or not TOKEN.fullmatch(token) or not self.current():
