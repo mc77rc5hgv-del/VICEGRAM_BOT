@@ -62,7 +62,7 @@ WITH ids AS (SELECT telegram_id FROM users UNION SELECT telegram_id FROM clients
  LEFT JOIN bot_visitors v USING(telegram_id))
 """
 FILTERS={"all":("Все","1=1"),"paid":("Оплаченные","access='paid'"),
- "visitor":("Без подписки","access='visitor'"),"expired":("Истёкшие / отозванные","access IN ('expired','revoked')"),
+ "visitor":("Без подписки","access='visitor'"),"expired":("Завершённые","access IN ('expired','revoked')"),
  "recent":("Заходили за 24 ч","julianday(last_seen)>=julianday('now','-1 day')")}
 STATUS={"paid":"✓ Оплачено","visitor":"○ Без подписки","expired":"◷ Срок истёк","revoked":"× Доступ отозван"}
 def markup(rows):
@@ -79,9 +79,9 @@ def home():
     text = (
         "♦️ <b>MED VPN  /  Управление</b>\n\n"
         f"Всего: {sum(counts.values())}  ·  Заходили за 24 ч: {active}\n\n"
-        f"<b>Подписки</b>\n✓ Оплаченные: {counts.get('paid',0)}\n"
+        f"<blockquote><b>Подписки</b>\n✓ Оплаченные: {counts.get('paid',0)}\n"
         f"○ Без подписки: {counts.get('visitor',0)}\n"
-        f"× Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}\n\n"
+        f"× Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}</blockquote>\n\n"
         f"<b>Покупки за всё время</b>\n{money}\n"
         f"Платежи Stars к активации: <b>{pending}</b>\n\n"
         "<i>Посещения относятся к боту. Подключения смотрите в «VPN-сессии».</i>"
@@ -168,8 +168,10 @@ async def callback(callback):
         if offset: nav.append(B(text="← Назад",callback_data=f"ops:users:{p[2]}:{max(0,offset-8)}"))
         if more: nav.append(B(text="Далее →",callback_data=f"ops:users:{p[2]}:{offset+8}"))
         if nav: buttons.append(nav)
-        buttons.extend([[B(text=("✓ " if key==p[2] else "")+label,callback_data=f"ops:users:{key}:0")]
-                        for key,(label,_) in FILTERS.items()])
+        filters = [B(text=("✓ " if key == p[2] else "") + label,
+                     callback_data=f"ops:users:{key}:0", style="danger" if key == p[2] else None)
+                   for key, (label, _) in FILTERS.items()]
+        buttons[0:0] = [filters[:2], filters[2:4], filters[4:]]
         buttons.append(back()); keys=markup(buttons)
     elif p[1]=="user" and len(p)==3 and p[2].isdigit() and len(p[2])<=18:
         text,keys=card(int(p[2]))

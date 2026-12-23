@@ -225,15 +225,15 @@ async def _handle_status(bot, chat_id, telegram_id, *, callback=None):
                 kb.account_menu(ux.has_access(client)), callback)
 
 
-async def _handle_revoke(bot,chat_id,telegram_id):
+async def _handle_revoke(bot,chat_id,telegram_id, *, callback=None):
     try:
         changed=await _revoke_access(telegram_id)
     except (hysteria.HysteriaError,OSError):
-        await bot.send_message(chat_id,"⚠️ Сервер не подтвердил отключение. Попробуйте снова или обратитесь в поддержку.",
-                               reply_markup=kb.account_menu())
+        await _page(bot, chat_id, "⚠️ Сервер не подтвердил отключение. Обратитесь в поддержку.",
+                    kb.account_menu(), callback)
         return
-    await bot.send_message(chat_id,"Доступ отключён." if changed else "Активного доступа нет.",
-                           reply_markup=kb.main_menu(_is_admin(telegram_id)))
+    await _page(bot, chat_id, "Доступ отключён." if changed else "Активного доступа нет.",
+                kb.main_menu(_is_admin(telegram_id)), callback)
 
 
 async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
@@ -247,9 +247,9 @@ async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
     text = (
         "🎁 <b>Бонусы за приглашения</b>\n\n"
         f"Получайте <b>{percent:g}%</b> с подтверждённых покупок друзей.\n\n"
-        f"Приглашено  <b>{invited}</b>     Оплатили  <b>{paying}</b>\n"
+        f"<blockquote>Приглашено  <b>{invited}</b>     Оплатили  <b>{paying}</b>\n"
         f"Начислено за всё время  <b>{totals or '0'}</b>\n"
-        "<i>Сумма включает уже выплаченные бонусы.</i>\n\n"
+        "<i>Сумма включает уже выплаченные бонусы.</i></blockquote>\n\n"
         f"Ваша ссылка для друзей\n<code>{escape(link)}</code>"
     )
     keys = kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@"))
@@ -725,8 +725,8 @@ async def cb_plan_selected(callback: CallbackQuery) -> None:
         return
     saving = f"  ·  экономия {plan.discount_percent}%" if plan.discount_percent else ""
     await _screen(callback, ux.heading(f"{plan.label}  ·  {plan.months * 30} дней") +
-        f"<b>{plan.price_rub} ₽</b> за весь срок{saving}\n"
-        f"Около {plan.price_per_month:.0f} ₽ за 30 дней.\n\n"
+        f"<blockquote><b>{plan.price_rub} ₽</b> за весь срок{saving}\n"
+        f"Около {plan.price_per_month:.0f} ₽ за 30 дней.</blockquote>\n\n"
         "Выберите способ оплаты. Telegram Stars активируют подписку автоматически. "
         "Перевод в рублях проверит менеджер.", kb.payment_method_menu(plan_key))
 
@@ -844,7 +844,7 @@ async def cb_revoke(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "revoke_confirm")
 async def cb_revoke_confirm(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _handle_revoke(callback.bot, callback.message.chat.id, callback.from_user.id)
+    await _handle_revoke(callback.bot, callback.message.chat.id, callback.from_user.id, callback=callback)
 
 
 @router.callback_query(F.data == "referral")

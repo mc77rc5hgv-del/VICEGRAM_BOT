@@ -60,7 +60,7 @@ def account(client, telegram_id):
     title = heading("Мой кабинет")
     status = (f"<b>Подписка активна</b>\nДо {expiry_label(client)}"
               if has_access(client) else "<b>Нет активной подписки</b>")
-    return (title + status + f"\nID для поддержки  ·  <code>{telegram_id}</code>\n\n"
+    return (title + f"<blockquote>{status}\nID для поддержки  ·  <code>{telegram_id}</code></blockquote>\n\n"
             + ("При продлении оставшиеся дни сохранятся. Проверить подключение можно в Happ."
                if has_access(client) else "Если вы уже оплатили тариф, проверьте историю платежей."))
 
