@@ -67,3 +67,14 @@ Hysteria auth/session IDs include a credential generation suffix. Renewal preser
 that identity; reissued credentials get a new identity so a pending kick for the old
 credential cannot disconnect its replacement. Stats consumers should group versioned
 identities by the account prefix for user-facing counts.
+
+## Conservative session-closure fallback
+Install med-vpn-revoke-watchdog.service/timer after the agent. This root-only local
+helper reads only the authenticated loopback /online API and the read-only access
+snapshot. When an unauthorized active identity remains, it restarts the Finland
+obfuscated transport. Idle revoked sessions are closed as well.
+Authorized clients on that same Finland transport briefly reconnect on such a restart.
+Routine snapshot refresh and paid renewal do not restart it. The public HTTPS/auth
+service remains unprivileged; it receives no permission to restart services.
+The fallback runs about every ten seconds after completion; stats failures are logged
+and retried. Netherlands is not restarted by this watchdog.

@@ -229,3 +229,29 @@ class CredentialGenerationTests(StoreFixture, unittest.TestCase):
         old = self.store.authenticate("tg1:" + PASSWORD)
         self.path.write_text(json.dumps(sample(issued=1010, expiry=1800)))
         self.assertEqual(self.store.authenticate("tg1:" + PASSWORD), old)
+
+class RevocationWatchdogTests(StoreFixture, unittest.TestCase):
+    def setUp(self): self.setup_store()
+    def tearDown(self): self.cleanup_store()
+    def test_paid_active_sessions_do_not_restart_transport(self):
+        from revoke_watchdog import enforce
+        restart = unittest.mock.Mock()
+        identity = self.store.authenticate("tg1:" + PASSWORD)
+        self.assertFalse(enforce(self.store, {identity: 2}, restart))
+        restart.assert_not_called()
+    def test_revoked_idle_session_forces_transport_closure(self):
+        from revoke_watchdog import enforce
+        restart = unittest.mock.Mock()
+        identity = self.store.authenticate("tg1:" + PASSWORD)
+        data = sample(); data["users"] = []
+        self.path.write_text(json.dumps(data))
+        self.assertTrue(enforce(self.store, {identity: 1}, restart))
+        restart.assert_called_once()
+    def test_owner_session_survives_control_lease_expiry(self):
+        from revoke_watchdog import enforce
+        self.owner_path.write_text(json.dumps({"owner-fi-offline": {"password": PASSWORD, "expires": 2000}}))
+        self.now = 1800
+        identity = self.store.authenticate("owner-fi-offline:" + PASSWORD)
+        restart = unittest.mock.Mock()
+        self.assertFalse(enforce(self.store, {identity: 1, "disconnected": 0}, restart))
+        restart.assert_not_called()

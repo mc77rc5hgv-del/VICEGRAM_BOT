@@ -1,0 +1,14 @@
+[Unit]
+Description=MED VPN unauthorized session closure
+After=med-vpn-edge.service med-vpn-obfs.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/med-vpn-edge-release/med-vpn/server/revoke_watchdog.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
