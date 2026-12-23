@@ -196,3 +196,16 @@ class MigrationTests(unittest.TestCase):
         from install_edge_agent import migrate_owners
         with self.assertRaises(ValueError):
             migrate_owners({"auth": {"type": "userpass", "userpass": {"tg1": PASSWORD}}}, {})
+
+class DirectoryPermissionsTests(unittest.TestCase):
+    def test_service_can_traverse_config_directory_under_root_umask(self):
+        from install_edge_agent import prepare_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config"
+            old = os.umask(0o077)
+            try:
+                with patch("install_edge_agent.os.chown"):
+                    prepare_directory(p, os.getgid())
+            finally:
+                os.umask(old)
+            self.assertEqual(p.stat().st_mode & 0o777, 0o750)
