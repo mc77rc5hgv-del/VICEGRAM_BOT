@@ -57,6 +57,7 @@ USER_COMMANDS = [
 ]
 
 ADMIN_COMMANDS = USER_COMMANDS + [
+    BotCommand(command="welcome", description="Заменить фото приветствия"),
     BotCommand(command="admin",description="Центр управления"),
     BotCommand(command="admin_find",description="Найти клиента"),
     BotCommand(command="admin_retry_payment",description="Повторить активацию сохранённой оплаты"),
@@ -116,9 +117,37 @@ def _fmt_dt(iso: str | None) -> str:
 
 async def _send_welcome(bot: Bot, chat_id: int, telegram_id: int) -> None:
     client = db.get_paid_client(telegram_id)
-    await bot.send_photo(chat_id,BufferedInputFile(branding.welcome_png(),filename="med-vpn-welcome.png"),
-        caption=ux.dashboard(settings.service_name,client),
-        reply_markup=kb.main_menu(_is_admin(telegram_id),ux.has_access(client)))
+    options = dict(
+        caption=ux.dashboard(settings.service_name, client),
+        reply_markup=kb.main_menu(_is_admin(telegram_id), ux.has_access(client)),
+    )
+    photo = branding.saved_photo(settings.db_path, bot.id)
+    if photo:
+        try:
+            await bot.send_photo(chat_id, photo, **options)
+            return
+        except TelegramBadRequest as exc:
+            if "file" not in exc.message.lower() and "photo" not in exc.message.lower():
+                raise
+            log.warning("Telegram rejected the welcome photo, using the default")
+    fallback = BufferedInputFile(branding.welcome_png(), filename="med-vpn-welcome.png")
+    await bot.send_photo(chat_id, fallback, **options)
+
+
+@router.message(Command("welcome"))
+async def cmd_welcome(message: Message) -> None:
+    if message.chat.type != "private" or not _is_admin(message.from_user.id):
+        return
+    source = message if message.photo else message.reply_to_message
+    if not source or not source.photo or source.media_group_id:
+        await message.answer(
+            "Пришлите одно фото с подписью /welcome или ответьте на фото командой /welcome. "
+            "Его увидят все, кто нажмёт «Старт»."
+        )
+        return
+    photo = max(source.photo, key=lambda size: size.width * size.height)
+    branding.save_photo(settings.db_path, message.bot.id, photo.file_id)
+    await message.answer("Фото приветствия заменено. Проверьте его командой /start.")
 
 
 async def _screen(callback: CallbackQuery, text: str, markup, parse_mode=None) -> None:

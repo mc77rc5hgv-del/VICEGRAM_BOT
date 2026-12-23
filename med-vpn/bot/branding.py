@@ -1,5 +1,7 @@
 """Small generated brand header, served from memory."""
 import io
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from functools import lru_cache
 from PIL import Image,ImageDraw,ImageFont
 def font(size,bold=False):
@@ -27,3 +29,22 @@ def welcome_png():
         d.text((x,335),label,font=font(22),fill="#c2d5e0")
     output=io.BytesIO(); image.save(output,format="PNG",optimize=True)
     return output.getvalue()
+
+
+def _photo_path(db_path, bot_id):
+    # Telegram file IDs are scoped to a bot. Keep them outside the checkout.
+    return Path(db_path).with_suffix(f".{bot_id}.welcome")
+
+
+def saved_photo(db_path, bot_id):
+    try:
+        return _photo_path(db_path, bot_id).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
+def save_photo(db_path, bot_id, file_id):
+    path = _photo_path(db_path, bot_id)
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+        tmp.write(file_id)
+    Path(tmp.name).replace(path)
