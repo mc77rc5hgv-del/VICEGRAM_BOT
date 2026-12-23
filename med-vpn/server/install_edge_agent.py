@@ -39,6 +39,14 @@ def write(path, value, gid):
     os.chown(temp, 0, gid); os.chmod(temp, 0o640)
     os.replace(temp, path)
 
+def prepare_directory(path, gid):
+    path = Path(path)
+    path.mkdir(mode=0o750, parents=True, exist_ok=True)
+    os.chown(path, 0, gid)
+    # mkdir modes are filtered by root's restrictive umask.
+    os.chmod(path, 0o750)
+
+
 def run(*args):
     subprocess.run(args, check=True, timeout=40, stdout=subprocess.DEVNULL)
 
@@ -71,10 +79,8 @@ def install():
     backup.mkdir(mode=0o700, exist_ok=True)
     (backup / "obfs.json").write_bytes(old)
     os.chmod(backup / "obfs.json", 0o600)
-    STATE.mkdir(mode=0o750, parents=True, exist_ok=True)
-    os.chown(STATE, 0, gid); os.chmod(STATE, 0o750)
-    CONFIG.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-    os.chown(CONFIG.parent, 0, gid)
+    prepare_directory(STATE, gid)
+    prepare_directory(CONFIG.parent, gid)
     write(config["owners"], owners, gid)
     write(config["snapshot"], {"version": 1, "issued_at": time.time(), "support": "vmeda_helper", "users": []}, gid)
     write(CONFIG, config, gid)
