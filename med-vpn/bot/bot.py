@@ -15,6 +15,7 @@ from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
     FSInputFile,
+    InputMediaPhoto,
     LabeledPrice,
     Message,
     PreCheckoutQuery,
@@ -47,13 +48,13 @@ _ACCESS_LOCK = asyncio.Lock()
 USER_COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
     BotCommand(command="connect", description="Подключить VPN"),
-    BotCommand(command="routing", description="Российские и иностранные сервисы"),
+    BotCommand(command="routing", description="Режим маршрутизации"),
     BotCommand(command="subscribe", description="Тарифы и оплата"),
     BotCommand(command="myconfig", description="Прислать ссылку повторно"),
-    BotCommand(command="status", description="Мой доступ и срок подписки"),
+    BotCommand(command="status", description="Мой кабинет"),
     BotCommand(command="revoke", description="Отключить доступ"),
-    BotCommand(command="referral", description="Реферальная программа"),
-    BotCommand(command="help", description="Помощь"),
+    BotCommand(command="referral", description="Бонусы за приглашения"),
+    BotCommand(command="help", description="Помощь и поддержка"),
 ]
 
 ADMIN_COMMANDS = USER_COMMANDS + [
@@ -70,36 +71,16 @@ ADMIN_COMMANDS = USER_COMMANDS + [
     BotCommand(command="admin_payout", description="Отметить выплату рефералу (админ)"),
 ]
 
-WELCOME_TEXT = (
-    "🛡️ *Добро пожаловать в MED VPN!*\n\n"
-    "VPN, который просто работает: YouTube, Telegram, ChatGPT, банки — всё открывается, "
-    "без лагов и переключений.\n\n"
-    "🚀 Высокая скорость\n"
-    "🚫 Без рекламы\n"
-    "📱 Одна подписка на все устройства\n"
-    "♾️ Без ограничений по трафику\n\n"
-    "Выберите действие:"
+PLANS_INTRO = (
+    "♦️ <b>Тарифы MED VPN</b>\n\n"
+    "Выберите срок. Один месяц — 30 дней. Скидка указана относительно оплаты по месяцам.\n\n"
+    "Оплатить можно рублями или Telegram Stars. На следующем экране увидите обе цены."
 )
-
-HELP_TEXT = (
-    f"*{settings.service_name}* — VPN на Hysteria2, подключение через приложение Happ.\n\n"
-    "💳 *Тарифы* — оформить подписку (рубли или Telegram Stars)\n"
-    "📋 *Мой конфиг* — прислать вашу ссылку ещё раз\n"
-    "📊 *Статус* — когда выдан доступ и до какого числа действует подписка\n"
-    "❌ *Отключить* — отозвать свой доступ\n\n"
-    "Как подключиться: откройте Happ → добавьте сервер по ссылке или QR-коду → включите подключение."
+REVOKE_TEXT = (
+    "⛔ <b>Отозвать доступ?</b>\n\n"
+    "Ссылка перестанет работать на всех устройствах. "
+    "Чтобы просто выключить VPN, нажмите кнопку подключения в Happ."
 )
-
-
-def _build_plans_intro() -> str:
-    lines = [
-        f"{p.emoji} {p.label} — *{p.price_rub} ₽* / {p.price_stars} ⭐ (≈{p.price_per_month:.0f} ₽/мес)" + (f" _(-{p.discount_percent}%)_" if p.discount_percent else "")
-        for p in plans.PLANS
-    ]
-    return "💳 *Тарифы MED VPN*\n\nЧем длиннее срок — тем выгоднее подписка 🙌\n\n" + "\n".join(lines)
-
-
-PLANS_INTRO = _build_plans_intro()
 
 
 def _is_admin(telegram_id: int) -> bool:
@@ -118,7 +99,7 @@ def _fmt_dt(iso: str | None) -> str:
 async def _send_welcome(bot: Bot, chat_id: int, telegram_id: int) -> None:
     client = db.get_paid_client(telegram_id)
     options = dict(
-        caption=ux.dashboard(settings.service_name, client),
+        caption=ux.dashboard(settings.service_name, client), parse_mode="HTML",
         reply_markup=kb.main_menu(_is_admin(telegram_id), ux.has_access(client)),
     )
     photo = branding.saved_photo(settings.db_path, bot.id)
@@ -150,23 +131,54 @@ async def cmd_welcome(message: Message) -> None:
     await message.answer("Фото приветствия заменено. Проверьте его командой /start.")
 
 
-async def _screen(callback: CallbackQuery, text: str, markup, parse_mode=None) -> None:
-    """Update navigation in place."""
-    # Keep a delivered personal link available while navigating its help buttons.
-    if "hysteria2://" in (callback.message.text or ""):
-        await callback.message.answer(text, parse_mode=parse_mode, reply_markup=markup)
+# Reuse Telegram's file ID across menu visits. /welcome remains independent.
+_menu_photos: dict[int, str] = {}
+
+
+async def _screen(callback: CallbackQuery, text: str, markup, parse_mode="HTML", *, home=False) -> None:
+    message = callback.message
+    options = dict(parse_mode=parse_mode, reply_markup=markup)
+    body = message.text or ""
+    if any(marker in body for marker in ("hysteria2://", "happ://", "/s/")):
+        # Never overwrite a subscription, direct link or routing profile.
+        await message.answer(text, **options)
         return
     try:
-        if callback.message.photo:
-            if len(text) > 1024:
-                await callback.message.answer(text, parse_mode=parse_mode, reply_markup=markup)
-            else:
-                await callback.message.edit_caption(caption=text, parse_mode=parse_mode, reply_markup=markup)
+        if not message.photo:
+            await message.edit_text(text, **options)
+        elif len(text.encode("utf-16-le")) > 2048:
+            await message.answer(text, **options)
         else:
-            await callback.message.edit_text(text, parse_mode=parse_mode, reply_markup=markup)
+            bot_id = callback.bot.id
+            custom = branding.saved_photo(settings.db_path, bot_id) if home else None
+            target = custom or _menu_photos.get(bot_id)
+            if target == message.photo[-1].file_id:
+                await message.edit_caption(caption=text, **options)
+                return
+            media = target or BufferedInputFile(branding.welcome_png(), filename="med-vpn.png")
+            try:
+                result = await message.edit_media(
+                    media=InputMediaPhoto(media=media, caption=text, parse_mode=parse_mode),
+                    reply_markup=markup,
+                )
+            except TelegramBadRequest as exc:
+                if "message is not modified" in exc.message.lower():
+                    return
+                _menu_photos.pop(bot_id, None)
+                await message.edit_caption(caption=text, **options)
+                return
+            if not custom and isinstance(result, Message) and result.photo:
+                _menu_photos[bot_id] = result.photo[-1].file_id
     except TelegramBadRequest as exc:
         if "message is not modified" not in str(exc).lower():
             raise
+
+
+async def _page(bot, chat_id, text, markup, callback=None):
+    if callback is not None:
+        await _screen(callback, text, markup)
+    else:
+        await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
 
 
 async def _send_config(bot: Bot, chat_id: int, client: db.Client) -> None:
@@ -183,7 +195,7 @@ async def _send_config(bot: Bot, chat_id: int, client: db.Client) -> None:
     uri = hysteria.build_hysteria_uri(client.username, client.password, label)
     await bot.send_message(
         chat_id,
-        f"✅ Ваша ссылка <b>{escape(settings.service_name)}</b> готова.\n\n"
+        f"♦️ Ваша ссылка <b>{escape(settings.service_name)}</b> готова.\n\n"
         f"<code>{escape(uri)}</code>\n\n"
         "Откройте Happ → Добавить сервер → Из буфера обмена (или отсканируйте QR-код ниже).",
         parse_mode="HTML",
@@ -194,24 +206,23 @@ async def _send_config(bot: Bot, chat_id: int, client: db.Client) -> None:
         caption="Личный QR-код для Happ. Не пересылайте его другим людям.")
 
 
-async def _handle_myconfig(bot: Bot, chat_id: int, telegram_id: int, telegram_name: str | None) -> None:
+async def _handle_myconfig(bot, chat_id, telegram_id, telegram_name, *, callback=None):
     if db.get_paid_client(telegram_id) is None:
-        await bot.send_message(chat_id,
-            "Для получения VPN-ссылки нужна оплаченная действующая подписка.\n"
-            "Выберите тариф. Stars активируют доступ автоматически, "
-            "оплату рублями подтверждает менеджер.", reply_markup=kb.plans_menu())
+        await _page(bot, chat_id, ux.heading("Подключить VPN") +
+                    "Для получения ссылки нужна оплаченная подписка.\n\n"
+                    "Выберите срок ниже. Если вы уже оплатили тариф, откройте «Мои платежи».",
+                    kb.plans_menu(), callback)
         return
-    await bot.send_message(chat_id,
-        "Подключить VPN — шаг 1 из 2\n\nВыберите устройство. "
-        "Сначала установите Happ по инструкции, затем получите личную ссылку и QR-код.",
-        reply_markup=kb.platforms_menu())
+    await _page(bot, chat_id, ux.heading("Подключение  ·  шаг 1 из 2") +
+                "<b>На каком устройстве нужен VPN?</b>\n"
+                "Покажем, где скачать Happ, и подготовим ссылку и QR-код.",
+                kb.platforms_menu(), callback)
 
 
-async def _handle_status(bot: Bot, chat_id: int, telegram_id: int) -> None:
+async def _handle_status(bot, chat_id, telegram_id, *, callback=None):
     client = db.get_paid_client(telegram_id)
-    await bot.send_message(chat_id, ux.dashboard(settings.service_name, client)
-        + "\n\nЭто статус доступа. Подключение устройства проверяйте в Happ.",
-        reply_markup=kb.account_menu() if ux.has_access(client) else kb.main_menu(_is_admin(telegram_id)))
+    await _page(bot, chat_id, ux.account(client, telegram_id),
+                kb.account_menu(ux.has_access(client)), callback)
 
 
 async def _handle_revoke(bot,chat_id,telegram_id):
@@ -225,23 +236,24 @@ async def _handle_revoke(bot,chat_id,telegram_id):
                            reply_markup=kb.main_menu(_is_admin(telegram_id)))
 
 
-async def _send_referral(bot: Bot, chat_id: int, telegram_id: int) -> None:
+async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
     me = await bot.get_me()
     link = f"https://t.me/{me.username}?start=ref_{telegram_id}"
-    stats = db.referral_stats(telegram_id)
+    invited = db.referral_stats(telegram_id)["invited"]
     paying = db.paying_referrals(telegram_id)
     earnings = db.referral_earnings(telegram_id)
-    earnings_text = "\n".join(f"{value:.2f} {currency}" for currency,value in earnings.items()) or "Пока нет начислений"
-    percent = int(settings.referral_commission_rate * 100)
-    await bot.send_message(chat_id,
-        "💰 Реферальная программа\n\n"
-        f"Приглашайте друзей — получайте {percent}% от подтверждённых покупок.\n\n"
-        f"Приглашено: {stats['invited']}\nОплатили: {paying}\n"
-        f"Начислено за всё время:\n{earnings_text}\n\n"
-        "Приглашения не открывают бесплатный VPN-доступ. Для подключения нужна подписка.\n"
-        "Это начисления за всё время, включая выплаченные. Остаток к выплате уточните в поддержке.\n\n"
-        f"Ваша ссылка:\n{link}",
-        reply_markup=kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@")))
+    totals = "  ·  ".join(f"{value:.2f} {escape(currency)}" for currency, value in earnings.items())
+    percent = settings.referral_commission_rate * 100
+    text = (
+        "🎁 <b>Бонусы за приглашения</b>\n\n"
+        f"Получайте <b>{percent:g}%</b> с подтверждённых покупок друзей.\n\n"
+        f"Приглашено  <b>{invited}</b>     Оплатили  <b>{paying}</b>\n"
+        f"Начислено за всё время  <b>{totals or '0'}</b>\n"
+        "<i>Сумма включает уже выплаченные бонусы.</i>\n\n"
+        f"Ваша ссылка для друзей\n<code>{escape(link)}</code>"
+    )
+    keys = kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@"))
+    await _page(bot, chat_id, text, keys, callback)
 
 
 async def _grant_subscription(bot,telegram_id,telegram_name,plan,currency,amount,charge_id=None):
@@ -339,12 +351,12 @@ async def cmd_referral(message: Message) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
-    await _handle_myconfig(message.bot, message.chat.id, message.from_user.id, message.from_user.username)
+    await message.answer(SUPPORT_TEXT, parse_mode="HTML", reply_markup=_support_menu())
 
 
 @router.message(Command("subscribe"))
 async def cmd_subscribe(message: Message) -> None:
-    await message.answer(PLANS_INTRO, parse_mode="Markdown", reply_markup=kb.plans_menu())
+    await message.answer(PLANS_INTRO, parse_mode="HTML", reply_markup=kb.plans_menu())
 
 
 @router.message(Command("getconfig"))
@@ -364,7 +376,7 @@ async def cmd_status(message: Message) -> None:
 
 @router.message(Command("revoke"))
 async def cmd_revoke(message: Message) -> None:
-    await message.answer("Точно отключить доступ?", reply_markup=kb.revoke_confirm())
+    await message.answer(REVOKE_TEXT, parse_mode="HTML", reply_markup=kb.revoke_confirm())
 
 
 @router.message(Command("admin_stats"))
@@ -436,8 +448,8 @@ async def cmd_admin_grant(message: Message) -> None:
     try:
         await message.bot.send_message(
             target_id,
-            f"✅ Вам выдана подписка *{settings.service_name}* «{plan.label}» до {_fmt_dt(client.expires_at)}.",
-            parse_mode="Markdown",
+            f"❤️ <b>Подписка активна</b>\n{plan.label}  ·  до {ux.expiry_label(client)}",
+            parse_mode="HTML",
         )
         await _handle_myconfig(message.bot, target_id, target_id, None)
     except Exception:
@@ -599,7 +611,7 @@ async def on_successful_payment(message: Message) -> None:
     if client is None:
         await message.answer("Платёж уже учтён; доступ был отозван. Обратитесь в поддержку.")
         return
-    await message.answer(f"✅ Оплата получена! Подписка «{plan.label}» активна до {_fmt_dt(client.expires_at)}.")
+    await message.answer(f"❤️ Оплата получена\nПодписка «{plan.label}» активна до {ux.expiry_label(client)}.")
     await _handle_myconfig(message.bot, message.chat.id, client.telegram_id, message.from_user.username)
 
 
@@ -610,13 +622,14 @@ async def cb_main_menu(callback: CallbackQuery) -> None:
     await callback.answer()
     client = db.get_paid_client(callback.from_user.id)
     await _screen(callback, ux.dashboard(settings.service_name, client),
-        kb.main_menu(_is_admin(callback.from_user.id), ux.has_access(client)))
+        kb.main_menu(_is_admin(callback.from_user.id), ux.has_access(client)), home=True)
 
 
 @router.callback_query(F.data == "help")
 async def cb_help(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id, callback.from_user.username)
+    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id,
+                           callback.from_user.username, callback=callback)
 
 
 @router.callback_query(F.data.startswith("guide:"))
@@ -642,61 +655,65 @@ async def cb_final_config(callback: CallbackQuery) -> None:
     await _send_config(callback.bot, callback.message.chat.id, client)
 
 
+SUPPORT_TEXT = (ux.heading("Помощь и поддержка") +
+        "<b>Не получается подключиться?</b>\n"
+        "Проверьте подписку в разделе «Мой кабинет», обновите Happ и попробуйте другой сервер. "
+        "Если не помогло, переключитесь между Wi-Fi и мобильной сетью.\n\n"
+        "<b>Вопрос об оплате?</b>\n"
+        "Укажите свой ID из кабинета, сумму и дату платежа.\n\n"
+        "Не отправляйте пароли, QR-код и личную ссылку.")
+
+
+def _support_menu():
+    return kb.support_menu("https://t.me/" + settings.support_username.lstrip("@"))
+
+
 @router.callback_query(F.data == "support")
 async def cb_support(callback: CallbackQuery) -> None:
     await callback.answer()
-    url = "https://t.me/" + settings.support_username.lstrip("@")
-    await _screen(callback,
-        "Не удаётся подключиться?\n\n"
-        "1. Обновите Happ и получите ссылку повторно.\n"
-        "2. Проверьте срок доступа в разделе «Мой доступ».\n"
-        "3. Попробуйте Wi-Fi и мобильную сеть.\n\n"
-        "Если проблема остаётся, напишите в поддержку: укажите устройство, "
-        "версию Happ и текст ошибки. Пароль и личную ссылку присылать не нужно.",
-        kb.support_menu(url))
-
+    await _screen(callback, SUPPORT_TEXT, _support_menu())
 
 
 @router.callback_query(F.data == "subscription_info")
 async def cb_subscription_info(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _screen(callback,
-        "Подписка и продление\n\n"
-        "Один месяц тарифа — 30 дней. При продлении активной подписки дни добавляются "
-        "к текущему сроку; после истечения — с момента активации.\n\n"
-        "Stars: автоматическая активация после подтверждения Telegram.\n"
-        "Рубли: доступ после проверки оплаты менеджером. Кнопка «Я оплатил(а)» "
-        "сама не активирует VPN.\n\nЛичная ссылка сохраняется при продлении активного доступа.",
-        kb.plans_menu())
+    await _screen(callback, ux.heading("Условия и продление") +
+        "<b>Срок</b>  ·  30 дней за каждый месяц. Если подписка активна, "
+        "дни добавятся к текущему сроку, а ссылка сохранится. "
+        "Если срок истёк, отсчёт начнётся с активации.\n\n"
+        "<b>Telegram Stars</b>  ·  автоматическая активация после подтверждения Telegram.\n\n"
+        "<b>Рубли</b>  ·  менеджер проверит перевод и откроет доступ. "
+        "Кнопка «Я оплатил(а)» отправляет заявку на проверку.",
+        kb.menu([kb.button("←  Тарифы", "plans")], kb.home()))
 
 
 @router.callback_query(F.data == "purchase_history")
 async def cb_purchase_history(callback: CallbackQuery) -> None:
     await callback.answer()
     rows = db.purchase_history(callback.from_user.id)
-    lines = [f"{_fmt_dt(r['created_at'])}: {r['amount']:g} {r['currency']}" for r in rows]
-    await _screen(callback, "🧾 Последние 5 платежей\n\n" +
-        ("\n".join(lines) if lines else "Подтверждённых платежей пока нет."), kb.plans_menu())
+    lines = [f"{escape(_fmt_dt(r['created_at']))}  ·  <b>{r['amount']:g} {escape(r['currency'])}</b>"
+             for r in rows]
+    await _screen(callback, ux.heading("Последние 5 платежей") +
+        ("\n".join(lines) if lines else "Подтверждённых платежей пока нет."),
+        kb.menu([kb.button("Мой кабинет", "status"), kb.button("Тарифы", "plans")],
+                [kb.button("Вопрос об оплате", "support")], kb.home()))
 
 
 @router.callback_query(F.data == "referral_rules")
 async def cb_referral_rules(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _screen(callback,
-        "Как работает реферальная программа\n\n"
-        "1. Поделитесь личным приглашением.\n"
-        "2. Друг впервые запускает бота по этой ссылке.\n"
-        f"3. После подтверждения покупки начисляется {int(settings.referral_commission_rate*100)}%.\n\n"
-        "За приглашение без покупки комиссия не начисляется. Реферал закрепляется "
-        "при первом запуске. Выплаты проводятся вручную через поддержку. "
-        "Само приглашение не даёт бесплатного доступа.",
-        kb.main_menu(_is_admin(callback.from_user.id)))
+    await _screen(callback, ux.heading("Как получить бонус") +
+        "Отправьте другу приглашение. Важно, чтобы он впервые запустил бота по вашей ссылке.\n\n"
+        f"После подтверждения покупки вам начислят <b>{settings.referral_commission_rate*100:g}%</b>. "
+        "За один только переход бонусов нет. Для VPN нужна оплаченная подписка.\n\n"
+        "Чтобы узнать доступную сумму и получить выплату, откройте «Бонусы» → «Выплаты».",
+        kb.menu([kb.button("←  Бонусы", "referral")], kb.home()))
 
 
 @router.callback_query(F.data == "plans")
 async def cb_plans(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _screen(callback, PLANS_INTRO, kb.plans_menu(), parse_mode="Markdown")
+    await _screen(callback, PLANS_INTRO, kb.plans_menu())
 
 
 @router.callback_query(F.data.startswith("plan:"))
@@ -706,15 +723,12 @@ async def cb_plan_selected(callback: CallbackQuery) -> None:
     plan = plans.PLANS_BY_KEY.get(plan_key)
     if not plan:
         return
-    discount = f" 🔥 экономия {plan.discount_percent}%" if plan.discount_percent else ""
-    await callback.message.answer(
-        f"{plan.emoji} *{plan.label}*{discount}\n\n"
-        f"💰 *{plan.price_rub} ₽* (≈{plan.price_per_month:.0f} ₽/мес)\n"
-        f"⭐ или *{plan.price_stars}* Telegram Stars\n\n"
-        "Как хотите оплатить?",
-        parse_mode="Markdown",
-        reply_markup=kb.payment_method_menu(plan_key),
-    )
+    saving = f"  ·  экономия {plan.discount_percent}%" if plan.discount_percent else ""
+    await _screen(callback, ux.heading(f"{plan.label}  ·  {plan.months * 30} дней") +
+        f"<b>{plan.price_rub} ₽</b> за весь срок{saving}\n"
+        f"Около {plan.price_per_month:.0f} ₽ за 30 дней.\n\n"
+        "Выберите способ оплаты. Telegram Stars активируют подписку автоматически. "
+        "Перевод в рублях проверит менеджер.", kb.payment_method_menu(plan_key))
 
 
 @router.callback_query(F.data.startswith("pay_rub:"))
@@ -728,20 +742,17 @@ async def cb_pay_rub(callback: CallbackQuery) -> None:
         f"Здравствуйте! Хочу оформить подписку {settings.service_name} «{plan.label}» "
         f"за {plan.price_rub} ₽. Пришлите, пожалуйста, реквизиты для оплаты."
     )
-    url = f"https://t.me/{settings.support_username}?text={quote(text)}"
-    await callback.message.answer(
-        f"💵 *Оплата рублями*\n\n"
-        f"Тариф: {plan.emoji} {plan.label} — *{plan.price_rub} ₽*\n\n"
-        "Нажмите кнопку ниже — менеджер пришлёт реквизиты для оплаты.\n"
-        "После оплаты нажмите «Я оплатил(а)» — менеджеру придёт заявка.",
-        parse_mode="Markdown",
-        reply_markup=kb.support_link_menu(url, plan_key),
-    )
+    url = f"https://t.me/{settings.support_username.lstrip('@')}?text={quote(text)}"
+    await _screen(callback, ux.heading("Оплата рублями") +
+        f"<b>{plan.label}  ·  {plan.price_rub} ₽</b>\n\n"
+        "Запросите реквизиты у менеджера и выполните перевод. "
+        "Вернитесь сюда и нажмите «Я оплатил(а)», чтобы отправить заявку на проверку.",
+        kb.support_link_menu(url, plan_key))
 
 
 @router.callback_query(F.data.startswith("paid_notify:"))
 async def cb_paid_notify(callback: CallbackQuery) -> None:
-    await callback.answer("Менеджер уведомлён!")
+    await callback.answer()
     plan_key = callback.data.split(":", 1)[1]
     plan = plans.PLANS_BY_KEY.get(plan_key)
     if not plan:
@@ -749,19 +760,26 @@ async def cb_paid_notify(callback: CallbackQuery) -> None:
     user = callback.from_user
     uname = f"@{user.username}" if user.username else "(без username)"
     text = (
-        "💵 Заявка на оплату рублями\n\n"
+        "♦️ Заявка на оплату рублями\n\n"
         f"Пользователь: {uname} (id {user.id})\n"
-        f"Тариф: {plan.emoji} {plan.label} — {plan.price_rub} ₽\n\n"
+        f"Тариф: {plan.label} — {plan.price_rub} ₽\n\n"
         f"Выдать: /admin_grant {user.id} {plan.key}"
     )
+    delivered = False
     for admin_id in settings.admin_ids:
         try:
             await callback.bot.send_message(admin_id, text)
+            delivered = True
         except Exception:
             log.exception("Failed to notify admin %s about payment claim", admin_id)
-    await callback.message.answer(
-        "Спасибо! Менеджер проверит оплату и активирует подписку — обычно это занимает немного времени."
-    )
+    if delivered:
+        await _screen(callback, ux.heading("Заявка отправлена") +
+                      "Менеджер проверит перевод. После активации подписка появится в кабинете.",
+                      kb.menu([kb.button("Мой кабинет", "status", accent=True)], kb.home()))
+    else:
+        await _screen(callback, ux.heading("Не удалось отправить заявку") +
+                      "Напишите в поддержку и укажите дату и сумму перевода. Не платите повторно.",
+                      _support_menu())
 
 
 @router.callback_query(F.data.startswith("pay_stars:"))
@@ -800,25 +818,27 @@ async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery) -> None:
 @router.callback_query(F.data == "getconfig")
 async def cb_getconfig(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id, callback.from_user.username)
+    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id,
+                           callback.from_user.username, callback=callback)
 
 
 @router.callback_query(F.data == "myconfig")
 async def cb_myconfig(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id, callback.from_user.username)
+    await _handle_myconfig(callback.bot, callback.message.chat.id, callback.from_user.id,
+                           callback.from_user.username, callback=callback)
 
 
 @router.callback_query(F.data == "status")
 async def cb_status(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _handle_status(callback.bot, callback.message.chat.id, callback.from_user.id)
+    await _handle_status(callback.bot, callback.message.chat.id, callback.from_user.id, callback=callback)
 
 
 @router.callback_query(F.data == "revoke")
 async def cb_revoke(callback: CallbackQuery) -> None:
     await callback.answer()
-    await callback.message.answer("Точно отключить доступ?", reply_markup=kb.revoke_confirm())
+    await _screen(callback, REVOKE_TEXT, kb.revoke_confirm())
 
 
 @router.callback_query(F.data == "revoke_confirm")
@@ -830,7 +850,7 @@ async def cb_revoke_confirm(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "referral")
 async def cb_referral(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _send_referral(callback.bot, callback.message.chat.id, callback.from_user.id)
+    await _send_referral(callback.bot, callback.message.chat.id, callback.from_user.id, callback=callback)
 
 
 @router.callback_query(F.data == "admin_menu")
@@ -913,22 +933,22 @@ async def main() -> None:
 
 
 ROUTING_TEXT = (
-    "🌍 Маршрутизация MED VPN\n\n"
-    "Универсальный: .ru, .su, .рф и выбранные российские сервисы напрямую; "
-    "остальной трафик — через VPN. Можно пользоваться российскими и иностранными "
-    "сервисами одновременно.\n\n"
-    "Прямые сервисы видят обычный IP; их DNS идёт напрямую к Яндекс DNS.\n\n"
-    "«Всё через VPN» убирает публичные исключения; локальная сеть остаётся доступной.\n\n"
-    "Примените профиль в Happ и переподключитесь. Бот не видит активный режим "
-    "устройства. Доступность каждого сервиса зависит также от вашей сети."
+    "♦️ <b>Режим маршрутизации</b>\n\n"
+    "<b>Универсальный</b>\n"
+    "Домены .ru, .su, .рф и выбранные российские сервисы открываются напрямую. "
+    "Они видят ваш обычный IP, а запросы DNS идут через Яндекс. Остальное — через VPN.\n\n"
+    "<b>Всё через VPN</b>\n"
+    "Без исключений для публичных сайтов. Локальная сеть остаётся доступной.\n\n"
+    "Выберите профиль, импортируйте его в Happ и переподключитесь."
 )
 
-async def _routing_menu(bot: Bot, chat_id: int, telegram_id: int) -> None:
+
+async def _routing_menu(bot, chat_id, telegram_id, *, callback=None):
     if chat_id != telegram_id or db.get_paid_client(telegram_id) is None:
-        await bot.send_message(chat_id, "Нужна оплаченная действующая подписка.",
-                               reply_markup=kb.plans_menu())
+        await _page(bot, chat_id, "Нужна оплаченная действующая подписка.",
+                    kb.plans_menu(), callback)
         return
-    await bot.send_message(chat_id, ROUTING_TEXT, reply_markup=kb.routing_menu())
+    await _page(bot, chat_id, ROUTING_TEXT, kb.routing_menu(), callback)
 
 
 @router.message(Command("routing"))
@@ -939,7 +959,7 @@ async def cmd_routing(message: Message) -> None:
 @router.callback_query(F.data == "routing")
 async def cb_routing_menu(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _routing_menu(callback.bot, callback.message.chat.id, callback.from_user.id)
+    await _routing_menu(callback.bot, callback.message.chat.id, callback.from_user.id, callback=callback)
 
 
 @router.callback_query(F.data.startswith("routing:"))
@@ -956,7 +976,7 @@ async def cb_routing_profile(callback: CallbackQuery) -> None:
     uri = routing_profiles.routing_uri(mode)
     title = "Универсальный режим" if mode == "universal" else "Всё через VPN"
     await callback.bot.send_message(
-        chat_id, f"<b>{title}</b> — профиль Happ\n\n"
+        chat_id, f"♦️ <b>{title}</b>  ·  Happ\n\n"
         "1. Скопируйте строку целиком.\n"
         "2. В Happ добавьте её из буфера обмена; подтвердите профиль маршрутизации.\n"
         "3. Проверьте, что маршрутизация включена и активен MED VPN Routing. "
@@ -1018,16 +1038,16 @@ async def _send_subscription(bot,chat_id,client):
         return
     if not url: return
     await bot.send_message(chat_id,
-        "<b>🛡 MED VPN · Личная подписка Happ</b>\n\n"
-        "Скопируйте ссылку и в Happ выберите добавление подписки из буфера обмена. "
-        "Появится профиль MED VPN со списком доступных вам серверов.\n\n"
+        "<b>♦️ MED VPN  ·  Подписка Happ</b>\n\n"
+        "Скопируйте ссылку. В Happ нажмите «+» → «Из буфера обмена». "
+        "Откройте MED VPN и выберите сервер.\n\n"
         f"<code>{escape(url)}</code>\n\n"
-        "При продлении ссылка сохраняется. Обновляйте подписку в Happ для нового списка серверов. "
-        "Личная ссылка открывает доступ к вашей конфигурации — никому её не пересылайте.",
+        "Обновляйте подписку в Happ, чтобы увидеть новые серверы. "
+        "<b>Не пересылайте ссылку и QR-код.</b>",
         parse_mode="HTML",reply_markup=kb.connection_menu(url))
     png=config_to_qr_png(url)
     await bot.send_photo(chat_id,BufferedInputFile(png.read(),filename="med-vpn-subscription.png"),
-                         caption="Личная подписка MED VPN для Happ.")
+                         caption="MED VPN  ·  Отсканируйте в Happ с другого устройства.")
 
 
 if __name__ == "__main__":

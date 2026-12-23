@@ -64,7 +64,7 @@ WITH ids AS (SELECT telegram_id FROM users UNION SELECT telegram_id FROM clients
 FILTERS={"all":("Все","1=1"),"paid":("Оплаченные","access='paid'"),
  "visitor":("Без подписки","access='visitor'"),"expired":("Истёкшие / отозванные","access IN ('expired','revoked')"),
  "recent":("Заходили за 24 ч","julianday(last_seen)>=julianday('now','-1 day')")}
-STATUS={"paid":"🟢 Оплаченная","visitor":"⚪ Без подписки","expired":"🟠 Истекла","revoked":"🔴 Отозван"}
+STATUS={"paid":"✓ Оплачено","visitor":"○ Без подписки","expired":"◷ Срок истёк","revoked":"× Доступ отозван"}
 def markup(rows):
     return K(inline_keyboard=rows)
 def back():
@@ -76,38 +76,57 @@ def home():
         pending=c.execute("SELECT COUNT(*) FROM payment_receipts WHERE applied_at IS NULL").fetchone()[0]
         money=" · ".join(f"{r['n']:g} {escape(r['currency'])}" for r in c.execute(
           "SELECT currency,SUM(amount) n FROM purchases WHERE amount>0 GROUP BY currency")) or "Нет покупок"
-    text=("📊 <b>MED VPN · Центр управления</b>\n\n"
-      f"Всего: {sum(counts.values())} · Заходили за 24 ч: {active}\n\n"
-      f"🟢 Оплаченные: {counts.get('paid',0)}\n⚪ Без подписки: {counts.get('visitor',0)}\n"
-      f"🟠 Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}\n"
-      f"⏳ Stars ожидают активации: {pending}\n\n<b>Покупки за всё время</b>\n{money}\n\n"
-      "Это подписки и действия в боте. Активные подключения смотрите в «VPN-сессии». "
-      "Посещения учитываются с момента обновления.")
-    return text,markup([[B(text="👥 Пользователи",callback_data="ops:users:all:0",style="primary")],
-      [B(text="📡 VPN-сессии",callback_data="ops:network:0"),
-       B(text="🌐 Серверы",callback_data="ops:nodes:0")],
-      [B(text="🧭 Журнал действий",callback_data="ops:events:0")],
-      [B(text="⏳ Оплаты к активации",callback_data="ops:pending")],
-      [B(text="🔎 Поиск",callback_data="ops:find")],
-      [B(text="⚙️ Администрирование",callback_data="ops:tools")],
-      [B(text="← Главное меню",callback_data="main_menu")]])
+    text = (
+        "♦️ <b>MED VPN  /  Управление</b>\n\n"
+        f"Всего: {sum(counts.values())}  ·  Заходили за 24 ч: {active}\n\n"
+        f"<b>Подписки</b>\n✓ Оплаченные: {counts.get('paid',0)}\n"
+        f"○ Без подписки: {counts.get('visitor',0)}\n"
+        f"× Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}\n\n"
+        f"<b>Покупки за всё время</b>\n{money}\n"
+        f"Платежи Stars к активации: <b>{pending}</b>\n\n"
+        "<i>Посещения относятся к боту. Подключения смотрите в «VPN-сессии».</i>"
+    )
+    return text, markup([
+        [B(text="Пользователи", callback_data="ops:users:all:0", style="danger"),
+         B(text="Поиск", callback_data="ops:find")],
+        [B(text="VPN-сессии", callback_data="ops:network:0"),
+         B(text="Серверы", callback_data="ops:nodes:0")],
+        [B(text=f"К активации  ·  {pending}", callback_data="ops:pending"),
+         B(text="Журнал", callback_data="ops:events:0")],
+        [B(text="Администрирование", callback_data="ops:tools")],
+        [B(text="⌂  Главное меню", callback_data="main_menu")],
+    ])
+
+
 async def show_home(bot,chat_id):
     if chat_id not in settings.admin_ids: return
     text,keys=home()
     await bot.send_message(chat_id,text,parse_mode="HTML",reply_markup=keys)
+def local_date(value):
+    if not value:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo:
+            return dt.astimezone(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M МСК")
+    except ValueError:
+        pass
+    return escape(value)
+
+
 def card(user):
     with db._connect() as c:
         r=c.execute(QUERY+"SELECT * FROM accounts WHERE telegram_id=?",(user,)).fetchone()
     if not r: return "Пользователь не найден.",markup([back()])
     payments="\n".join(f"{escape(p['created_at'][:10])}: {p['amount']:g} {escape(p['currency'])}"
                        for p in db.purchase_history(user)) or "Нет покупок"
-    text=(f"👤 <b>{escape(r['name'] or str(user))}</b>\nID: <code>{user}</code>\n{STATUS[r['access']]}\n\n"
-      f"Доступ до: {escape(r['expires_at'] or '—')}\n"
-      f"Первое посещение / регистрация: {escape(r['first_seen'] or '—')}\n"
-      f"Последнее действие: {escape(r['last_seen'] or 'Нет данных после обновления')}\n"
+    text=(f"♦️ <b>{escape(r['name'] or str(user))}</b>\nID: <code>{user}</code>\n{STATUS[r['access']]}\n\n"
+      f"Доступ до: {local_date(r['expires_at'])}\n"
+      f"Первый визит: {local_date(r['first_seen'])}\n"
+      f"Последнее действие: {local_date(r['last_seen'])}\n"
       f"Действий: {r['interactions']}\n\n<b>Последние покупки</b>\n{payments}\n\n"
       "Сообщения, пароли и посещённые сайты не сохраняются в журнале.")
-    return text,markup([[B(text="📡 VPN-сессии клиента",callback_data=f"ops:session:{user}",style="primary")],
+    return text,markup([[B(text="VPN-сессии клиента",callback_data=f"ops:session:{user}",style="danger")],
       [B(text="← Пользователи",callback_data="ops:users:all:0")],back()])
 @router.message(Command("admin_find"))
 async def find(message):
@@ -141,7 +160,7 @@ async def callback(callback):
             rows=c.execute(QUERY+"SELECT * FROM accounts WHERE "+FILTERS[p[2]][1]+
                 " ORDER BY COALESCE(last_seen,first_seen) DESC,telegram_id DESC LIMIT 9 OFFSET ?",(offset,)).fetchall()
         more=len(rows)>8; rows=rows[:8]
-        text="👥 <b>"+FILTERS[p[2]][0]+"</b>\nВыберите карточку пользователя."
+        text="♦️ <b>"+FILTERS[p[2]][0]+"</b>\nВыберите карточку пользователя."
         if not rows: text+="\nПользователей пока нет."
         buttons=[[B(text=STATUS[r["access"]].split()[0]+" "+(r["name"] or str(r["telegram_id"])),
                      callback_data=f"ops:user:{r['telegram_id']}")] for r in rows]
@@ -159,23 +178,24 @@ async def callback(callback):
         with db._connect() as c:
             rows=c.execute("SELECT * FROM bot_events WHERE (?=0 OR id<?) ORDER BY id DESC LIMIT 11",(before,before)).fetchall()
         more=len(rows)>10; rows=rows[:10]
-        text="🧭 <b>События · 90 дней</b>\n\n"+"\n\n".join(
-          f"{escape(r['created_at'][:19])} UTC · {r['telegram_id']}\n{EVENTS[r['kind']]}" for r in rows)
-        buttons=[[B(text="↻ Обновить",callback_data="ops:events:0")]]
+        text="♦️ <b>Журнал  ·  90 дней</b>\n\n"+"\n\n".join(
+          f"{local_date(r['created_at'])} · {r['telegram_id']}\n{EVENTS[r['kind']]}" for r in rows)
+        if not rows: text += "Пока нет событий."
+        buttons=[[B(text="↻  Обновить", callback_data="ops:events:0", style="danger")]]
         if more: buttons.append([B(text="Ранее →",callback_data=f"ops:events:{rows[-1]['id']}")])
         buttons.append(back()); keys=markup(buttons)
     elif p[1]=="pending":
         rows=db.pending_receipts()
-        text="⏳ <b>Сохранённые Stars к активации</b>\n\n"+"\n\n".join(
+        text="♦️ <b>Stars  ·  ждут активации</b>\n\n"+"\n\n".join(
           f"Клиент {r['telegram_id']} · {r['amount']} XTR · {escape(r['plan_key'])}\n"
           f"<code>/admin_retry_payment {r['telegram_id']}</code>" for r in rows)
         if not rows: text+="Нет ожидающих платежей."
         keys=markup([back()])
     elif p[1]=="find":
-        text="🔎 <b>Поиск</b>\n\nОтправьте /admin_find ID или /admin_find @username."
+        text="♦️ <b>Поиск</b>\n\nУкажите ID или имя в Telegram.\n\n<code>/admin_find 123456</code>\n<code>/admin_find @username</code>"
         keys=markup([back()])
     elif p[1]=="tools":
-        text=("⚙️ <b>Администрирование</b>\n\n/admin_grant ID тариф — выдать после оплаты\n"
+        text=("♦️ <b>Администрирование</b>\n\nФото с подписью /welcome — сменить приветствие\n/admin_grant ID тариф — выдать после оплаты\n"
           "/admin_revoke ID — отключить на сервере\n/admin_find ID — карточка клиента\n\n"
           "Для сохранённых Stars: /admin_retry_payment ID. Старые Stars без идентификатора требуют ручной сверки. "
           "Не записывайте покупку повторно для восстановления уже оплаченного доступа.")

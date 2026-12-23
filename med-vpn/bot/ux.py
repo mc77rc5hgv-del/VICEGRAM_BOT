@@ -1,5 +1,7 @@
 """Access status never claims to observe a device's VPN connection."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from html import escape
+
 PLATFORMS = {"android": "Android", "ios": "iPhone / iPad", "windows": "Windows", "macos": "macOS"}
 
 # Official Happ download links, published in Happ-proxy/happ-desktop README.
@@ -13,11 +15,11 @@ HAPP_DOWNLOADS = {
         ("App Store РФ — Happ Lite", "https://apps.apple.com/ru/app/happ-lite/id6799917773"),
     ),
     "windows": (
-        ("Скачать для Windows x64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe"),
-        ("Скачать для Windows ARM64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.arm64.exe"),
+        ("Windows x64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe"),
+        ("Windows ARM64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.arm64.exe"),
     ),
     "macos": (
-        ("Скачать для Mac — Intel / Apple Silicon", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/Happ.macOS.universal.dmg"),
+        ("Скачать для Mac", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/Happ.macOS.universal.dmg"),
     ),
 }
 
@@ -32,18 +34,35 @@ def has_access(client, now=None):
     except ValueError:
         return False
 
+def heading(title):
+    return f"♦️ <b>{escape(title)}</b>\n\n"
+
+
+def expiry_label(client):
+    return datetime.fromisoformat(client.expires_at).astimezone(
+        timezone(timedelta(hours=3))
+    ).strftime("%d.%m.%Y в %H:%M МСК")
+
+
 def dashboard(service_name, client):
+    title = heading(service_name)
     if has_access(client):
-        until=datetime.fromisoformat(client.expires_at).strftime("%d.%m.%Y %H:%M UTC")
-        return ("🛡 "+service_name+"\nВаш личный VPN-кабинет\n\n"
-            "🟢 ПОДПИСКА АКТИВНА\nДо "+until+"\n\n"
-            "Подключите устройство:\n1. Выберите устройство.\n2. Установите Happ.\n"
-            "3. Добавьте сервер и включите VPN.\n\n"
-            "Статус подписки не означает, что VPN сейчас включён.")
-    return ("🛡 "+service_name+"\nВаш личный VPN-кабинет\n\n"
-        "⚪ НАЧНИТЕ С ПОДПИСКИ\n\n1. Выберите срок и оплатите.\n"
-        "2. Установите Happ по инструкции.\n3. Добавьте сервер и включите VPN.\n\n"
-        "Уже оплатили? Поддержка поможет проверить платёж.")
+        return (title + "<b>Подписка активна</b>\n"
+                f"До {expiry_label(client)}\n\n"
+                "Чтобы добавить устройство, нажмите «Подключить VPN». "
+                "Выбор сервера и включение VPN доступны в Happ.")
+    return (title + "<b>Начните с выбора тарифа</b>\n"
+            "После оплаты бот поможет установить Happ и пришлёт личную ссылку и QR-код.\n\n"
+            "Уже оплатили? Откройте «Мой кабинет».")
+
+
+def account(client, telegram_id):
+    title = heading("Мой кабинет")
+    status = (f"<b>Подписка активна</b>\nДо {expiry_label(client)}"
+              if has_access(client) else "<b>Нет активной подписки</b>")
+    return (title + status + f"\nID для поддержки  ·  <code>{telegram_id}</code>\n\n"
+            + ("При продлении оставшиеся дни сохранятся. Проверить подключение можно в Happ."
+               if has_access(client) else "Если вы уже оплатили тариф, проверьте историю платежей."))
 
 
 def guide(platform):
@@ -51,16 +70,14 @@ def guide(platform):
     if device is None:
         return None
     notes = {
-        "android": "Если Google Play недоступен, используйте официальный APK.\n\n",
-        "ios": "Для российского App Store доступна отдельная версия Happ Lite.\n\n",
-        "windows": "Для большинства ПК выберите x64. Для Windows на ARM — ARM64.\n\n",
-        "macos": "Один установщик подходит для Mac с Intel и Apple Silicon.\n\n",
+        "android": "Если Google Play недоступен, скачайте APK.",
+        "ios": "В российском App Store выберите Happ Lite.",
+        "windows": "Для большинства ПК подойдёт x64. Для Windows на ARM выберите ARM64.",
+        "macos": "Один установщик для Mac с Intel и Apple Silicon.",
     }
-    return ("Подключение на " + device + "\n\n" + notes[platform]
-        + "1. Скачайте Happ по кнопке ниже и установите приложение.\n"
-        "2. После установки нажмите «Happ установлен — получить ссылку и QR» ниже.\n"
-        "3. В Happ добавьте сервер из буфера обмена или отсканируйте QR-код.\n"
-        "4. Включите подключение. При первом запуске разрешите создание VPN-профиля.\n"
-        "5. Для российских сервисов напрямую откройте в боте «Режим маршрутизации» "
-        "и импортируйте универсальный профиль в Happ.\n\n"
-        "Статус соединения смотрите в Happ. Личную ссылку и QR-код никому не пересылайте.")
+    return (heading(f"{device}  ·  шаг 2 из 2")
+            + "<b>Установите Happ</b>\n" + notes[platform] + "\n\n"
+            "Нажмите «Получить ссылку и QR». Скопируйте ссылку. "
+            "В Happ нажмите «+» и добавьте её из буфера обмена. "
+            "Если код открыт на другом экране, можно отсканировать его.\n\n"
+            "Выберите сервер и включите VPN. При первом запуске разрешите создание VPN-профиля.")

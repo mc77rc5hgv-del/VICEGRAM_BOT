@@ -1,152 +1,139 @@
+"""One red primary action per screen. All navigation stays theme-native."""
+from urllib.parse import quote
+
 from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup
 
 import plans as plans_module
 import ux
 
 
+def button(label, action=None, *, accent=False, **kwargs):
+    return InlineKeyboardButton(
+        text=label, callback_data=action, style="danger" if accent else None, **kwargs
+    )
+
+
+def menu(*rows):
+    return InlineKeyboardMarkup(inline_keyboard=list(rows))
+
+
+def home():
+    return [button("⌂  Главное меню", "main_menu")]
+
+
 def main_menu(is_admin: bool, has_access: bool = False) -> InlineKeyboardMarkup:
-    rows=[
-        [InlineKeyboardButton(text="🔌 Подключить VPN",callback_data="myconfig",style="primary")],
-        [InlineKeyboardButton(text="💳 Продлить подписку" if has_access else "💳 Выбрать тариф",
-                              callback_data="plans",style="success")],
-        [InlineKeyboardButton(text="👤 Личный кабинет",callback_data="status"),
-         InlineKeyboardButton(text="🎁 Пригласить друзей",callback_data="referral")],
-        [InlineKeyboardButton(text="💬 Помощь",callback_data="support")],
-    ]
+    connect = button("⏻  Подключить VPN", "myconfig", accent=has_access)
+    plans = button("Продлить подписку" if has_access else "Выбрать тариф  →",
+                   "plans", accent=not has_access)
+    rows = [[connect], [plans]] if has_access else [[plans], [connect]]
+    rows.extend([
+        [button("Мой кабинет", "status"), button("🎁  Бонусы", "referral")],
+        [button("Помощь и поддержка", "support")],
+    ])
     if is_admin:
-        rows.append([InlineKeyboardButton(text="📊 Центр управления",callback_data="admin_menu",style="primary")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+        rows.append([button("♦️  Центр управления", "admin_menu")])
+    return menu(*rows)
+
 
 def connection_menu(uri: str) -> InlineKeyboardMarkup:
     rows = []
     if 1 <= len(uri) <= 256:
-        rows.append([InlineKeyboardButton(text="📋 Скопировать ссылку", copy_text=CopyTextButton(text=uri))])
-    rows.extend([
-        [InlineKeyboardButton(text="🌍 Российские и иностранные сервисы", callback_data="routing")],
-        [InlineKeyboardButton(text="📱 Инструкция", callback_data="help")],
-        [InlineKeyboardButton(text="🆘 Не подключается", callback_data="support")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-def platforms_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=label, callback_data="guide:" + key)]
-        for key,label in [("android","Android"),("ios","iPhone / iPad"),
-                          ("windows","Windows"),("macos","macOS")]
-    ] + [[InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")]])
-
-def support_menu(url: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✉️ Написать в поддержку", url=url)],
-        [InlineKeyboardButton(text="🔌 Получить ссылку повторно", callback_data="myconfig")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
-
-def account_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔌 Подключить VPN", callback_data="myconfig")],
-        [InlineKeyboardButton(text="💳 Продлить подписку",callback_data="plans",style="success")],
-        [InlineKeyboardButton(text="🧾 Мои платежи",callback_data="purchase_history"),
-         InlineKeyboardButton(text="🌍 Маршрутизация",callback_data="routing")],
-        [InlineKeyboardButton(text="🚫 Отозвать доступ", callback_data="revoke")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
+        rows.append([button("Скопировать ссылку", copy_text=CopyTextButton(text=uri), accent=True)])
+    return menu(*rows,
+        [button("Режим маршрутизации", "routing")],
+        [button("Инструкция", "help"), button("Помощь", "support")],
+        home())
 
 
-def plans_menu() -> InlineKeyboardMarkup:
+def platforms_menu():
+    devices = [button(label, "guide:" + key) for key, label in ux.PLATFORMS.items()]
+    return menu(devices[:2], devices[2:], home())
+
+
+def support_menu(url):
+    return menu([button("Написать в поддержку  ↗", url=url, accent=True)],
+                [button("Получить ссылку заново", "myconfig")], home())
+
+
+def account_menu(active=True):
+    rows = [[button("⏻  Подключить VPN", "myconfig", accent=True)],
+            [button("Продлить подписку", "plans")]] if active else [
+                [button("Выбрать тариф  →", "plans", accent=True)]]
+    rows.append([button("Мои платежи", "purchase_history")])
+    if active:
+        rows += [[button("Режим маршрутизации", "routing")],
+                 [button("Отозвать доступ", "revoke")]]
+    else:
+        rows.append([button("Вопрос об оплате", "support")])
+    return menu(*rows, home())
+
+
+def plans_menu():
     rows = []
     for p in plans_module.PLANS:
-        discount = f"  (-{p.discount_percent}%)" if p.discount_percent else ""
-        rows.append([InlineKeyboardButton(
-            text=f"{p.emoji} {p.label} — {p.price_rub} ₽{discount}",
-            callback_data=f"plan:{p.key}",
-        )])
-    rows.extend([
-        [InlineKeyboardButton(text="ℹ️ Условия и продление", callback_data="subscription_info")],
-        [InlineKeyboardButton(text="🧾 Мои платежи", callback_data="purchase_history")],
-        [InlineKeyboardButton(text="🆘 Вопрос об оплате", callback_data="support")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+        saving = f"  ·  −{p.discount_percent}%" if p.discount_percent else ""
+        rows.append([button(f"{p.label}  ·  {p.price_rub} ₽{saving}", f"plan:{p.key}")])
+    return menu(*rows,
+        [button("Условия", "subscription_info"), button("Мои платежи", "purchase_history")],
+        [button("Вопрос об оплате", "support")], home())
 
 
-def payment_method_menu(plan_key: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💵 Оплатить рублями", callback_data=f"pay_rub:{plan_key}")],
-        [InlineKeyboardButton(text="⭐ Оплатить Telegram Stars", callback_data=f"pay_stars:{plan_key}")],
-        [InlineKeyboardButton(text="⬅️ Тарифы", callback_data="plans")],
-    ])
+def payment_method_menu(plan_key):
+    plan = plans_module.PLANS_BY_KEY[plan_key]
+    return menu([button(f"{plan.price_rub} ₽  ·  Через менеджера", "pay_rub:" + plan_key)],
+                [button(f"⭐  {plan.price_stars}  ·  Telegram Stars", "pay_stars:" + plan_key)],
+                [button("←  Другой срок", "plans")], home())
 
 
-def support_link_menu(url: str, plan_key: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✉️ Написать в поддержку", url=url)],
-        [InlineKeyboardButton(text="✅ Я оплатил(а)", callback_data=f"paid_notify:{plan_key}")],
-        [InlineKeyboardButton(text="⬅️ Тарифы", callback_data="plans")],
-    ])
+def support_link_menu(url, plan_key):
+    return menu([button("Получить реквизиты  ↗", url=url, accent=True)],
+                [button("Я оплатил(а)", "paid_notify:" + plan_key)],
+                [button("←  Способ оплаты", "plan:" + plan_key)], home())
 
 
-def admin_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
-        [InlineKeyboardButton(text="👥 Список пользователей", callback_data="admin_list:0")],
-        [InlineKeyboardButton(text="🚫 Сбросить бесплатный доступ", callback_data="admin_reset_free")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
+def admin_menu():
+    return menu([button("Статистика", "admin_stats"), button("Клиенты", "admin_list:0")],
+                [button("Сбросить бесплатный доступ", "admin_reset_free")],
+                [button("←  Центр управления", "ops:home")], home())
 
 
-def reset_free_confirm(count: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"✅ Да, отключить у {count}", callback_data="admin_reset_free_confirm")],
-        [InlineKeyboardButton(text="Отмена", callback_data="admin_menu")],
-    ])
+def reset_free_confirm(count):
+    return menu([button(f"⚠ Отключить у {count}", "admin_reset_free_confirm", accent=True)],
+                [button("Отмена", "ops:tools")])
 
 
-def revoke_confirm() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✅ Да, отключить",style="danger",callback_data="revoke_confirm"),
-            InlineKeyboardButton(text="Отмена", callback_data="main_menu"),
-        ]
-    ])
+def revoke_confirm():
+    return menu([button("⚠ Отозвать доступ", "revoke_confirm", accent=True)],
+                [button("Отмена", "status")])
 
 
-def list_pagination(offset: int, page_size: int, has_more: bool) -> InlineKeyboardMarkup:
+def list_pagination(offset, page_size, has_more):
     nav = []
     if offset > 0:
-        nav.append(InlineKeyboardButton(text="⬅️", callback_data=f"admin_list:{max(0, offset - page_size)}"))
+        nav.append(button("←  Назад", f"admin_list:{max(0, offset - page_size)}"))
     if has_more:
-        nav.append(InlineKeyboardButton(text="➡️", callback_data=f"admin_list:{offset + page_size}"))
+        nav.append(button("Далее  →", f"admin_list:{offset + page_size}"))
     rows = [nav] if nav else []
-    rows.append([InlineKeyboardButton(text="⬅️ Админ-панель", callback_data="admin_menu")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return menu(*rows, [button("←  Центр управления", "admin_menu")])
 
-def guide_menu(platform: str) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=label, url=url)]
-            for label,url in ux.HAPP_DOWNLOADS.get(platform, ())]
-    rows.extend([
-        [InlineKeyboardButton(text="✅ Happ установлен — получить ссылку и QR", callback_data="config:" + platform)],
-        [InlineKeyboardButton(text="⬅️ Выбрать другое устройство", callback_data="help")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
-def referral_menu(link: str, support_url: str) -> InlineKeyboardMarkup:
-    from urllib.parse import quote
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Скопировать приглашение", copy_text=CopyTextButton(text=link))],
-        [InlineKeyboardButton(text="📤 Поделиться", url="https://t.me/share/url?url=" + quote(link, safe=""))],
-        [InlineKeyboardButton(text="ℹ️ Условия бонусов", callback_data="referral_rules")],
-        [InlineKeyboardButton(text="💸 Обсудить выплату", url=support_url)],
-        [InlineKeyboardButton(text="🔄 Обновить статистику", callback_data="referral")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
+def guide_menu(platform):
+    downloads = [[button(label + "  ↗", url=url)]
+                 for label, url in ux.HAPP_DOWNLOADS.get(platform, ())]
+    return menu(*downloads,
+                [button("Получить ссылку и QR  →", "config:" + platform, accent=True)],
+                [button("←  Другое устройство", "help")], home())
 
-def routing_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌍 Универсальный режим", callback_data="routing:universal")],
-        [InlineKeyboardButton(text="🛡 Всё через VPN", callback_data="routing:full")],
-        [InlineKeyboardButton(text="🆘 Сервис не открывается", callback_data="support")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
+
+def referral_menu(link, support_url):
+    return menu(
+        [button("Поделиться приглашением  ↗", url="https://t.me/share/url?url=" + quote(link, safe=""), accent=True)],
+        [button("Скопировать ссылку", copy_text=CopyTextButton(text=link))],
+        [button("Условия", "referral_rules"), button("Выплаты  ↗", url=support_url)],
+        [button("↻  Обновить статистику", "referral")], home())
+
+
+def routing_menu():
+    return menu([button("Универсальный", "routing:universal")],
+                [button("Всё через VPN", "routing:full")],
+                [button("Сервис не открывается", "support")], home())
