@@ -18,10 +18,13 @@ No URL access logs, traffic contents, DNS history or client addresses are stored
 A snapshot is a 300-second lease. On control-plane failure, Finland access and feeds
 fail closed after the lease. A local loop checks sessions every 10 seconds and calls
 the authenticated loopback Hysteria kick API for unauthorized identities.
-Thus a control-plane partition may disconnect paid Finland users after five minutes;
-revoked sessions are bounded by that same lease plus the 10-second sweep, assuming
-the agent and stats API are healthy. A stats failure is retried and logged; it can
-delay termination of already-open sessions even though new auth is denied.
+New authentication and feed reads stop after five minutes without a fresh snapshot.
+The sweep queues kicks every 10 seconds. Hysteria 2 v2.14.1 enforces these kicks when
+traffic is processed: an idle connection can remain in /online until traffic resumes.
+Multiple existing client instances can require repeated kick cycles. Denied identities
+cannot authenticate again. Stats failures are retried and logged and can delay closing
+already-open sessions. Live verification must attempt data transfer after revocation,
+not assume that an idle connection disappears from /online immediately.
 Netherlands keeps its existing primary expiry/revocation mechanism.
 The separate administrative owner profile has an explicit local expiry and does
 not become a free Telegram entitlement.
