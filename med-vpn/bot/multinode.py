@@ -49,7 +49,7 @@ def snapshot(now=None):
         raise SyncError("Snapshot capacity exceeded")
     return raw
 
-def sync_once():
+def _sync_once():
     if not enabled():
         return
     key = Path(os.environ["MED_VPN_EDGE_SSH_KEY"])
@@ -76,3 +76,13 @@ def sync_once():
                 raise SyncError("Finland has not confirmed access")
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SyncError("Finland sync unavailable") from None
+
+def sync_once():
+    try:
+        return _sync_once()
+    except SyncError:
+        raise
+    except Exception:
+        # Keep retries alive on transient database/file/validation failures.
+        # Do not expose subprocess arguments, snapshot data or OS exception contents.
+        raise SyncError("Finland synchronization unavailable") from None

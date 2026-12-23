@@ -55,7 +55,7 @@ def validate(data):
             raise ValueError("Invalid credential")
         if not isinstance(token, str) or not TOKEN.fullmatch(token) or token in tokens:
             raise ValueError("Invalid token")
-        if not number(row["expires"]) or not data["issued_at"] < row["expires"] <= data["issued_at"] + 3 * 366 * 86400:
+        if not number(row["expires"]) or not data["issued_at"] < row["expires"] <= 253402300799:
             raise ValueError("Invalid expiry")
         p = safe_uri(row["primary_uri"])
         from urllib.parse import unquote
