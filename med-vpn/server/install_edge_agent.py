@@ -91,6 +91,8 @@ def install():
         raise ValueError("Release link already exists")
     link.symlink_to(root)
     shutil.copyfile(root / "med-vpn/server/med-vpn-edge.service", "/etc/systemd/system/med-vpn-edge.service")
+    for name in ("med-vpn-revoke-watchdog.service", "med-vpn-revoke-watchdog.timer"):
+        shutil.copyfile(root / "med-vpn/server" / name, Path("/etc/systemd/system") / name)
     timer_was_active = subprocess.run(["systemctl", "is-active", "--quiet", "med-vpn-expiry.timer"]).returncode == 0
     try:
         run("systemctl", "daemon-reload")
@@ -137,7 +139,10 @@ def install():
             with auth.open("a") as out:
                 out.write(("\n" if existing and not existing.endswith("\n") else "") + entry + "\n")
         os.chmod(auth, 0o600)
+        run("systemctl", "enable", "--now", "med-vpn-revoke-watchdog.timer")
     except Exception:
+        subprocess.run(["systemctl", "disable", "--now", "med-vpn-revoke-watchdog.timer"], check=False)
+        subprocess.run(["systemctl", "stop", "med-vpn-revoke-watchdog.service"], check=False)
         subprocess.run(["systemctl", "disable", "--now", "med-vpn-edge"], check=False)
         restore = OBFS.with_suffix(".restore")
         restore.write_bytes(old); os.chown(restore, 0, gid); os.chmod(restore, 0o640)

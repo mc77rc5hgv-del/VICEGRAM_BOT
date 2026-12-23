@@ -1,0 +1,8 @@
+[Unit]
+Description=MED VPN revocation watchdog
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
