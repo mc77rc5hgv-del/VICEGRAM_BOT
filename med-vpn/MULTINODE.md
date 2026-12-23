@@ -62,3 +62,8 @@ The code defaults to the existing single-server flow when EDGE_SSH_KEY is absent
 
 The main bot cannot be deployed until its Netherlands SSH access is available.
 Finland provisioning alone does not change the running Telegram bot.
+
+Hysteria auth/session IDs include a credential generation suffix. Renewal preserves
+that identity; reissued credentials get a new identity so a pending kick for the old
+credential cannot disconnect its replacement. Stats consumers should group versioned
+identities by the account prefix for user-facing counts.

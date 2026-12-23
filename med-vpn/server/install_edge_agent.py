@@ -62,6 +62,8 @@ def install():
         raise ValueError("An immutable reviewed release is required")
     if not (root / "med-vpn/bot/edge_agent.py").is_file():
         raise ValueError("Incomplete release")
+    sys.path.insert(0, str(root / "med-vpn/bot"))
+    from edge_snapshot import connection_id
     gid = grp.getgrnam("hysteria").gr_gid
     old = OBFS.read_bytes()
     cfg = json.loads(old)
@@ -119,7 +121,7 @@ def install():
                 data=json.dumps({"auth": username + ":" + row["password"]}).encode(),
                 headers={"Content-Type": "application/json"})
             result = json.load(urllib.request.urlopen(request, timeout=3))
-            if result != {"ok": True, "id": username}:
+            if result != {"ok": True, "id": connection_id(username, row["password"])}:
                 raise ValueError("Administrative access migration failed")
         run("systemctl", "disable", "med-vpn-expiry.timer")
         wrapper = Path("/usr/local/sbin/med-vpn-apply-snapshot")
