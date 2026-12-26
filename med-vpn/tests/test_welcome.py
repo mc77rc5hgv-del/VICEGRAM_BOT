@@ -77,3 +77,24 @@ class WelcomePhotoTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(send.await_args.args, (8,"referral-banner"))
             self.assertIn("10%", send.await_args.kwargs["caption"])
             self.assertIn("start=ref_8", send.await_args.kwargs["caption"])
+
+
+    async def test_account_photo_appears_in_status_without_replacing_referral_photo(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            bot, "settings", SimpleNamespace(db_path=str(Path(folder) / "welcome.db"), admin_ids={7})
+        ), patch.object(bot.db, "get_paid_client", return_value=None):
+            api = bot.Bot("123456:FAKE_TOKEN_FOR_OFFLINE_TESTS")
+            bot.branding.save_photo(bot.settings.db_path, api.id, "referrals", section="referral")
+            photo = Message(
+                message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=7, type="private"),
+                from_user=User(id=7, is_bot=False, first_name="Admin"), caption="/account_photo",
+                photo=[PhotoSize(file_id="account-banner", file_unique_id="a", width=1280, height=448)],
+            ).as_(api)
+            with patch.object(Message, "answer", new_callable=AsyncMock):
+                await bot.router.propagate_event("message", photo, bot=api)
+            status = photo.model_copy(update={"caption": None, "photo": None, "text": "/status"})
+            with patch.object(api, "send_photo", new_callable=AsyncMock) as send:
+                await bot.router.propagate_event("message", status, bot=api)
+            self.assertEqual(send.await_args.args, (7, "account-banner"))
+            self.assertIn("Мой кабинет", send.await_args.kwargs["caption"])
+            self.assertEqual(bot.branding.saved_photo(bot.settings.db_path, api.id, section="referral"), "referrals")

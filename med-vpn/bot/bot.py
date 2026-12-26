@@ -62,6 +62,7 @@ USER_COMMANDS = [
 ADMIN_COMMANDS = USER_COMMANDS + [
     BotCommand(command="welcome", description="Заменить фото приветствия"),
     BotCommand(command="referral_photo", description="Заменить баннер раздела «Бонусы»"),
+    BotCommand(command="account_photo", description="Заменить баннер личного кабинета"),
     BotCommand(command="admin",description="Центр управления"),
     BotCommand(command="admin_find",description="Найти клиента"),
     BotCommand(command="admin_retry_payment",description="Повторить активацию сохранённой оплаты"),
@@ -136,18 +137,26 @@ async def cmd_welcome(message: Message) -> None:
 
 @router.message(Command("referral_photo"))
 async def cmd_referral_photo(message: Message) -> None:
+    await _set_section_photo(message, "referral", "/referral_photo", "Бонусы", "/referral")
+
+
+@router.message(Command("account_photo"))
+async def cmd_account_photo(message: Message) -> None:
+    await _set_section_photo(message, "account", "/account_photo", "Мой кабинет", "/status")
+
+
+async def _set_section_photo(message, section, command, title, preview_command):
     if message.chat.type != "private" or not _is_admin(message.from_user.id):
         return
     source = message if message.photo else message.reply_to_message
     if not source or not source.photo or source.media_group_id:
         await message.answer(
-            "Пришлите один баннер с подписью /referral_photo "
-            "или ответьте этой командой на фото."
+            f"Пришлите один баннер с подписью {command} или ответьте этой командой на фото."
         )
         return
     photo = max(source.photo, key=lambda size: size.width * size.height)
-    branding.save_photo(settings.db_path, message.bot.id, photo.file_id, section="referral")
-    await message.answer("Баннер «Бонусы» обновлён. Откройте /referral, чтобы его увидеть.")
+    branding.save_photo(settings.db_path, message.bot.id, photo.file_id, section=section)
+    await message.answer(f"Баннер «{title}» обновлён. Откройте {preview_command}, чтобы его увидеть.")
 
 
 # Reuse Telegram's file ID across menu visits. /welcome remains independent.
@@ -240,8 +249,8 @@ async def _handle_myconfig(bot, chat_id, telegram_id, telegram_name, *, callback
 
 async def _handle_status(bot, chat_id, telegram_id, *, callback=None):
     client = db.get_paid_client(telegram_id)
-    await _page(bot, chat_id, ux.account(client, telegram_id),
-                kb.account_menu(ux.has_access(client)), callback)
+    await _section_page(bot, chat_id, ux.account(client, telegram_id),
+                        kb.account_menu(ux.has_access(client)), callback, section="account")
 
 
 async def _handle_revoke(bot,chat_id,telegram_id, *, callback=None):
@@ -272,11 +281,11 @@ async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
         f"Ваша ссылка для друзей\n<code>{escape(link)}</code>"
     )
     keys = kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@"))
-    await _referral_page(bot, chat_id, text, keys, callback)
+    await _section_page(bot, chat_id, text, keys, callback, section="referral")
 
 
-async def _referral_page(bot, chat_id, text, keys, callback=None):
-    banner = branding.saved_photo(settings.db_path, bot.id, section="referral")
+async def _section_page(bot, chat_id, text, keys, callback=None, *, section):
+    banner = branding.saved_photo(settings.db_path, bot.id, section=section)
     if banner and len(text.encode("utf-16-le")) <= 2048:
         if callback is not None and callback.message.photo:
             await _screen(callback, text, keys, photo_override=banner)
@@ -287,7 +296,7 @@ async def _referral_page(bot, chat_id, text, keys, callback=None):
         except TelegramBadRequest as exc:
             if "file" not in exc.message.lower() and "photo" not in exc.message.lower():
                 raise
-            log.warning("Telegram rejected the referral photo")
+            log.warning("Telegram rejected the %s photo", section)
     await _page(bot, chat_id, text, keys, callback)
 
 
@@ -740,12 +749,12 @@ async def cb_purchase_history(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "referral_rules")
 async def cb_referral_rules(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _referral_page(callback.bot, callback.message.chat.id, ux.heading("Как получить бонус") +
+    await _section_page(callback.bot, callback.message.chat.id, ux.heading("Как получить бонус") +
         "Отправьте другу приглашение. Важно, чтобы он впервые запустил бота по вашей ссылке.\n\n"
         f"После подтверждения покупки вам начислят <b>{settings.referral_commission_rate*100:g}%</b>. "
         "За один только переход бонусов нет. Для VPN нужна оплаченная подписка.\n\n"
         "Чтобы узнать доступную сумму и получить выплату, откройте «Бонусы» → «Выплаты».",
-        kb.menu([kb.button("←  Бонусы", "referral")], kb.home()), callback)
+        kb.menu([kb.button("←  Бонусы", "referral")], kb.home()), callback, section="referral")
 
 
 @router.callback_query(F.data == "plans")
