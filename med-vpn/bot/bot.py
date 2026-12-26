@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from time import time
 from html import escape
 from aiogram.exceptions import TelegramBadRequest
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ import subscriptions
 import multinode
 import operations
 import branding
+import sbp
 import ux
 import routing_profiles
 import hysteria_backend as hysteria
@@ -728,7 +730,91 @@ async def cb_plan_selected(callback: CallbackQuery) -> None:
         f"<blockquote><b>{plan.price_rub} ₽</b> за весь срок{saving}\n"
         f"Около {plan.price_per_month:.0f} ₽ за 30 дней.</blockquote>\n\n"
         "Выберите способ оплаты. Telegram Stars активируют подписку автоматически. "
-        "Перевод в рублях проверит менеджер.", kb.payment_method_menu(plan_key))
+        "Перевод в рублях проверит менеджер.", kb.payment_method_menu(plan_key, sbp_available=sbp.enabled()))
+
+
+
+def _sbp_status(order):
+    title = ux.heading("Оплата по СБП")
+    keys = kb.menu([kb.button("Мой кабинет", "status")], kb.home())
+    if order["state"] == "applied":
+        return title + "Оплата подтверждена. Подписка обработана.", keys
+    if order["state"] == "confirmed":
+        return title + "Оплата подтверждена. Подписка активируется автоматически.", keys
+    if order["state"] == "closed":
+        return title + "Счёт закрыт. Если деньги списались, напишите в поддержку.", _support_menu()
+    if not order["url"]:
+        return title + "Ссылка пока недоступна. Если не появится, обратитесь в поддержку.", _support_menu()
+    return title + (
+        f"<b>{order['amount']} ₽</b>\n\nОткройте платёжную страницу и завершите перевод в банке. "
+        "Бот проверит платёж автоматически и пришлёт уведомление."
+    ), kb.menu([kb.button("Оплатить по СБП ↗", url=order["url"], accent=True)],
+               [kb.button("Статус оплаты", "sbp_check:" + order["id"])],
+               [kb.button("Помощь с оплатой", "support")], kb.home())
+
+
+@router.callback_query(F.data.startswith("pay_sbp:"))
+async def cb_pay_sbp(callback: CallbackQuery) -> None:
+    await callback.answer()
+    plan = plans.PLANS_BY_KEY.get(callback.data.split(":", 1)[1])
+    if not plan:
+        return
+    if not sbp.enabled():
+        await _screen(callback, ux.heading("Оплата по СБП") + "СБП временно недоступна.",
+                      kb.payment_method_menu(plan.key))
+        return
+    user = callback.from_user
+    db.get_or_create_user(user.id, user.username)
+    try:
+        order = await sbp.create(user.id, plan)
+    except sbp.ProviderError:
+        await _screen(callback, ux.heading("Оплата по СБП") +
+                      "Не удалось получить ссылку. Проверьте раздел позже или напишите в поддержку.",
+                      _support_menu())
+        return
+    text, keys = _sbp_status(order)
+    await _screen(callback, text, keys)
+
+
+async def _apply_sbp(bot, order):
+    if order["state"] == "pending":
+        charge, closed = await sbp.verify(order)
+        if not charge:
+            sbp.reschedule(order, 30 if order["created"] + 3600 > time() else 900, closed)
+            return
+        sbp.record_settlement(order, charge)
+        order = sbp.get(order["id"], order["user_id"])
+    if order["state"] != "confirmed":
+        return
+    plan = plans.PLANS_BY_KEY[order["plan_key"]]
+    db.register_receipt(order["charge"], order["user_id"], plan.key, order["amount"], "RUB")
+    client = await _grant_subscription(bot, order["user_id"], None, plan, "RUB", order["amount"], order["charge"])
+    sbp.queue_notices(order, client, settings.admin_ids)
+
+
+@router.callback_query(F.data.startswith("sbp_check:"))
+async def cb_sbp_check(callback: CallbackQuery) -> None:
+    await callback.answer()
+    order = sbp.get(callback.data.split(":", 1)[1], callback.from_user.id)
+    if order:
+        text, keys = _sbp_status(order)
+        await _screen(callback, text, keys)
+
+
+async def _sbp_worker(bot):
+    while True:
+        try:
+            if sbp.enabled():
+                for order in sbp.due():
+                    try:
+                        await _apply_sbp(bot, order)
+                    except Exception as exc:
+                        sbp.reschedule(order, 60)
+                        log.warning("SBP check will retry: %s", type(exc).__name__)
+            await sbp.send_notices(bot, kb.menu([kb.button("Мой кабинет", "status")], kb.home()))
+        except Exception as exc:
+            log.warning("SBP worker will retry: %s", type(exc).__name__)
+        await asyncio.sleep(sbp.CHECK_INTERVAL)
 
 
 @router.callback_query(F.data.startswith("pay_rub:"))
@@ -918,6 +1004,7 @@ async def _edge_sync_loop():
 async def main() -> None:
     db.init_db()
     operations.init()
+    sbp.init()
     bot = Bot(token=settings.bot_token)
     dp = Dispatcher()
     dp.include_router(operations.router)
@@ -926,6 +1013,7 @@ async def main() -> None:
     dp.callback_query.outer_middleware(operations.Activity())
     await _set_commands(bot)
     asyncio.create_task(_expiry_sweep(bot))
+    asyncio.create_task(_sbp_worker(bot))
     if multinode.enabled():
         asyncio.create_task(_edge_sync_loop())
     log.info("MED VPN bot starting")

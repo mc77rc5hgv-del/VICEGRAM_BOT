@@ -78,9 +78,10 @@ def plans_menu():
         [button("Вопрос об оплате", "support")], home())
 
 
-def payment_method_menu(plan_key):
+def payment_method_menu(plan_key, *, sbp_available=False):
     plan = plans_module.PLANS_BY_KEY[plan_key]
-    return menu([button(f"{plan.price_rub} ₽  ·  Через менеджера", "pay_rub:" + plan_key)],
+    sbp = [[button(f"{plan.price_rub} ₽  ·  СБП", "pay_sbp:" + plan_key, accent=True)]] if sbp_available else []
+    return menu(*sbp, [button(f"{plan.price_rub} ₽  ·  По реквизитам", "pay_rub:" + plan_key)],
                 [button(f"⭐  {plan.price_stars}  ·  Telegram Stars", "pay_stars:" + plan_key)],
                 [button("←  Другой срок", "plans")], home())
 

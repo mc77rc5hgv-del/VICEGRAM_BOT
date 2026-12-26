@@ -327,7 +327,7 @@ CREATE TABLE IF NOT EXISTS payment_receipts (
 );
 """
 def register_receipt(charge_id,telegram_id,plan_key,amount,currency):
-    if not charge_id or len(charge_id)>512 or currency!="XTR" or type(amount) is not int or amount<=0:
+    if not charge_id or len(charge_id)>512 or not (currency=="XTR" or (currency=="RUB" and charge_id.startswith("codeepay:"))) or type(amount) is not int or amount<=0:
         raise ValueError("Invalid payment receipt")
     now=datetime.now(timezone.utc).isoformat()
     with _connect() as conn:
