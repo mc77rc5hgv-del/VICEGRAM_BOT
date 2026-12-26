@@ -82,3 +82,17 @@ class SbpTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(sbp, "_post", return_value=data):
             await bot._apply_sbp(None, order)
         self.assertIsNone(db.get_paid_client(42))
+
+
+    async def test_admin_sbp_list_excludes_unpaid_and_shows_buyer(self):
+        order = await self.checkout()
+        text, _ = bot.operations.sbp_payments()
+        self.assertIn("пока нет", text)
+        with patch.object(sbp, "_post", return_value=self.paid(order)):
+            await bot._apply_sbp(None, order)
+        text, markup = bot.operations.sbp_payments()
+        self.assertIn("149 ₽", text)
+        self.assertIn("Подписка обработана", text)
+        self.assertIn("ops:user:42", [b.callback_data for row in markup.inline_keyboard for b in row])
+        self.assertNotIn(order["url"], text)
+        self.assertNotIn(order["proof"], text)

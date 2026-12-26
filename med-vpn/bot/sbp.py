@@ -226,3 +226,17 @@ async def send_notices(bot, keys):
             with db._connect() as conn:
                 conn.execute("UPDATE sbp_notices SET delivered=1 WHERE order_id=? AND chat_id=?",
                              (row["order_id"], row["chat_id"]))
+
+
+def paid_orders(offset, limit):
+    with db._connect() as conn:
+        return [dict(row) for row in conn.execute(
+            """SELECT o.user_id, u.telegram_name AS name, o.plan_key, o.amount, o.state,
+                      p.received_at
+               FROM sbp_orders AS o
+               LEFT JOIN users AS u ON u.telegram_id = o.user_id
+               LEFT JOIN payment_receipts AS p ON p.charge_id = o.charge
+               WHERE o.state IN ('confirmed', 'applied')
+               ORDER BY COALESCE(julianday(p.received_at), julianday(o.created, 'unixepoch')) DESC, o.id DESC
+               LIMIT ? OFFSET ?""", (limit, offset)
+        )]

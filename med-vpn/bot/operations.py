@@ -7,6 +7,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery,InlineKeyboardButton as B,InlineKeyboardMarkup as K
 import db
 import network_views
+import sbp
 from config import settings
 router=Router(name="operations")
 router.message.filter(F.chat.type=="private",F.from_user.id.in_(settings.admin_ids))
@@ -83,7 +84,7 @@ def home():
         f"○ Без подписки: {counts.get('visitor',0)}\n"
         f"× Истёкшие / отозванные: {counts.get('expired',0)+counts.get('revoked',0)}</blockquote>\n\n"
         f"<b>Покупки за всё время</b>\n{money}\n"
-        f"Платежи Stars к активации: <b>{pending}</b>\n\n"
+        f"Платежи к активации: <b>{pending}</b>\n\n"
         "<i>Посещения относятся к боту. Подключения смотрите в «VPN-сессии».</i>"
     )
     return text, markup([
@@ -93,6 +94,7 @@ def home():
          B(text="Серверы", callback_data="ops:nodes:0")],
         [B(text=f"К активации  ·  {pending}", callback_data="ops:pending"),
          B(text="Журнал", callback_data="ops:events:0")],
+        [B(text="Оплаты СБП · codeePay", callback_data="ops:sbp:0")],
         [B(text="Администрирование", callback_data="ops:tools")],
         [B(text="⌂  Главное меню", callback_data="main_menu")],
     ])
@@ -112,6 +114,36 @@ def local_date(value):
     except ValueError:
         pass
     return escape(value)
+
+
+def sbp_payments(offset=0):
+    page_size = 8
+    orders = sbp.paid_orders(offset, page_size + 1)
+    lines = ["♦️ <b>Оплаты СБП · codeePay</b>"]
+    rows = []
+    for order in orders[:page_size]:
+        user_id = order["user_id"]
+        name = escape("@" + order["name"]) if order["name"] else f"ID {user_id}"
+        status = "Подписка обработана" if order["state"] == "applied" else "Оплачено, ждёт активации"
+        date = local_date(order["received_at"])
+        lines.append(
+            f"<b>{name}</b> · <code>{user_id}</code>\n"
+            f"{order['amount']} ₽ · {escape(order['plan_key'])} · {status}\n"
+            f"{date}"
+        )
+        rows.append([B(text=f"Клиент {user_id} · {order['amount']} ₽",
+                       callback_data=f"ops:user:{user_id}")])
+    if not orders:
+        lines.append("Подтверждённых оплат на этой странице пока нет.")
+    nav = []
+    if offset:
+        nav.append(B(text="← Назад", callback_data=f"ops:sbp:{max(0, offset - page_size)}"))
+    if len(orders) > page_size:
+        nav.append(B(text="Далее →", callback_data=f"ops:sbp:{offset + page_size}"))
+    if nav:
+        rows.append(nav)
+    rows.extend([[B(text="↻ Обновить", callback_data=f"ops:sbp:{offset}", style="danger")], back()])
+    return "\n\n".join(lines), markup(rows)
 
 
 def card(user):
@@ -186,10 +218,12 @@ async def callback(callback):
         buttons=[[B(text="↻  Обновить", callback_data="ops:events:0", style="danger")]]
         if more: buttons.append([B(text="Ранее →",callback_data=f"ops:events:{rows[-1]['id']}")])
         buttons.append(back()); keys=markup(buttons)
+    elif len(p) == 3 and p[1] == "sbp" and p[2].isascii() and p[2].isdigit():
+        text, keys = sbp_payments(min(int(p[2]), 1000000))
     elif p[1]=="pending":
         rows=db.pending_receipts()
-        text="♦️ <b>Stars  ·  ждут активации</b>\n\n"+"\n\n".join(
-          f"Клиент {r['telegram_id']} · {r['amount']} XTR · {escape(r['plan_key'])}\n"
+        text="♦️ <b>Платежи ждут активации</b>\n\n"+"\n\n".join(
+          f"Клиент {r['telegram_id']} · {r['amount']} {escape(r['currency'])} · {escape(r['plan_key'])}\n"
           f"<code>/admin_retry_payment {r['telegram_id']}</code>" for r in rows)
         if not rows: text+="Нет ожидающих платежей."
         keys=markup([back()])
@@ -199,7 +233,7 @@ async def callback(callback):
     elif p[1]=="tools":
         text=("♦️ <b>Администрирование</b>\n\nФото с подписью /welcome — сменить приветствие\n/admin_grant ID тариф — выдать после оплаты\n"
           "/admin_revoke ID — отключить на сервере\n/admin_find ID — карточка клиента\n\n"
-          "Для сохранённых Stars: /admin_retry_payment ID. Старые Stars без идентификатора требуют ручной сверки. "
+          "Для сохранённых оплат: /admin_retry_payment ID. Старые Stars без идентификатора требуют ручной сверки. "
           "Не записывайте покупку повторно для восстановления уже оплаченного доступа.")
         keys=markup([[B(text="Сброс бесплатных доступов",callback_data="admin_reset_free",style="danger")],back()])
     else:
