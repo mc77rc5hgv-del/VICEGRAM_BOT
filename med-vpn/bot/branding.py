@@ -62,20 +62,20 @@ def welcome_png():
     return output.getvalue()
 
 
-def _photo_path(db_path, bot_id):
+def _photo_path(db_path, bot_id, section):
     # Telegram file IDs are scoped to a bot. Keep them outside the checkout.
-    return Path(db_path).with_suffix(f".{bot_id}.welcome")
+    return Path(db_path).with_suffix(f".{bot_id}.{section}")
 
 
-def saved_photo(db_path, bot_id):
+def saved_photo(db_path, bot_id, *, section="welcome"):
     try:
-        return _photo_path(db_path, bot_id).read_text(encoding="utf-8").strip()
+        return _photo_path(db_path, bot_id, section).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return None
 
 
-def save_photo(db_path, bot_id, file_id):
-    path = _photo_path(db_path, bot_id)
+def save_photo(db_path, bot_id, file_id, *, section="welcome"):
+    path = _photo_path(db_path, bot_id, section)
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
         tmp.write(file_id)
     Path(tmp.name).replace(path)

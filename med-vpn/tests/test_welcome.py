@@ -44,3 +44,36 @@ class WelcomePhotoTests(unittest.IsolatedAsyncioTestCase):
                     from_user=SimpleNamespace(id=uid), chat=SimpleNamespace(type=kind)
                 ))
             save.assert_not_called()
+
+
+    async def test_admin_can_set_independent_referral_photo(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            bot, "settings", SimpleNamespace(db_path=str(Path(folder) / "welcome.db"),
+                                             admin_ids={7}, referral_commission_rate=.1,
+                                             support_username="test")
+        ):
+            api = bot.Bot("123456:FAKE_TOKEN_FOR_OFFLINE_TESTS")
+            bot.branding.save_photo(bot.settings.db_path, api.id, "existing-welcome")
+            photo = Message(
+                message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=7, type="private"),
+                from_user=User(id=7, is_bot=False, first_name="Admin"), caption="/referral_photo",
+                photo=[PhotoSize(file_id="referral-banner", file_unique_id="r", width=1280, height=448)],
+            ).as_(api)
+            with patch.object(Message, "answer", new_callable=AsyncMock):
+                await bot.router.propagate_event("message", photo, bot=api)
+                regular = photo.model_copy(update={
+                    "from_user": User(id=8, is_bot=False, first_name="User"),
+                    "chat": Chat(id=8,type="private"),
+                    "photo": [PhotoSize(file_id="other", file_unique_id="x", width=1280,height=448)],
+                })
+                await bot.router.propagate_event("message", regular, bot=api)
+            self.assertEqual(bot.branding.saved_photo(bot.settings.db_path, api.id), "existing-welcome")
+            with patch.object(api, "get_me", new_callable=AsyncMock, return_value=SimpleNamespace(username="test")), \
+                 patch.object(api, "send_photo", new_callable=AsyncMock) as send, \
+                 patch.object(bot.db, "referral_stats", return_value={"invited":1}), \
+                 patch.object(bot.db, "paying_referrals", return_value=0), \
+                 patch.object(bot.db, "referral_earnings", return_value={}):
+                await bot._send_referral(api, 8, 8)
+            self.assertEqual(send.await_args.args, (8,"referral-banner"))
+            self.assertIn("10%", send.await_args.kwargs["caption"])
+            self.assertIn("start=ref_8", send.await_args.kwargs["caption"])

@@ -61,6 +61,7 @@ USER_COMMANDS = [
 
 ADMIN_COMMANDS = USER_COMMANDS + [
     BotCommand(command="welcome", description="Заменить фото приветствия"),
+    BotCommand(command="referral_photo", description="Заменить баннер раздела «Бонусы»"),
     BotCommand(command="admin",description="Центр управления"),
     BotCommand(command="admin_find",description="Найти клиента"),
     BotCommand(command="admin_retry_payment",description="Повторить активацию сохранённой оплаты"),
@@ -133,11 +134,27 @@ async def cmd_welcome(message: Message) -> None:
     await message.answer("Фото приветствия заменено. Проверьте его командой /start.")
 
 
+@router.message(Command("referral_photo"))
+async def cmd_referral_photo(message: Message) -> None:
+    if message.chat.type != "private" or not _is_admin(message.from_user.id):
+        return
+    source = message if message.photo else message.reply_to_message
+    if not source or not source.photo or source.media_group_id:
+        await message.answer(
+            "Пришлите один баннер с подписью /referral_photo "
+            "или ответьте этой командой на фото."
+        )
+        return
+    photo = max(source.photo, key=lambda size: size.width * size.height)
+    branding.save_photo(settings.db_path, message.bot.id, photo.file_id, section="referral")
+    await message.answer("Баннер «Бонусы» обновлён. Откройте /referral, чтобы его увидеть.")
+
+
 # Reuse Telegram's file ID across menu visits. /welcome remains independent.
 _menu_photos: dict[int, str] = {}
 
 
-async def _screen(callback: CallbackQuery, text: str, markup, parse_mode="HTML", *, home=False) -> None:
+async def _screen(callback: CallbackQuery, text: str, markup, parse_mode="HTML", *, home=False, photo_override=None) -> None:
     message = callback.message
     options = dict(parse_mode=parse_mode, reply_markup=markup)
     body = message.text or ""
@@ -152,7 +169,7 @@ async def _screen(callback: CallbackQuery, text: str, markup, parse_mode="HTML",
             await message.answer(text, **options)
         else:
             bot_id = callback.bot.id
-            custom = branding.saved_photo(settings.db_path, bot_id) if home else None
+            custom = branding.saved_photo(settings.db_path, bot_id) if home else photo_override
             target = custom or _menu_photos.get(bot_id)
             if target == message.photo[-1].file_id:
                 await message.edit_caption(caption=text, **options)
@@ -255,6 +272,18 @@ async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
         f"Ваша ссылка для друзей\n<code>{escape(link)}</code>"
     )
     keys = kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@"))
+    banner = branding.saved_photo(settings.db_path, bot.id, section="referral")
+    if banner and len(text.encode("utf-16-le")) <= 2048:
+        if callback is not None and callback.message.photo:
+            await _screen(callback, text, keys, photo_override=banner)
+            return
+        try:
+            await bot.send_photo(chat_id, banner, caption=text, parse_mode="HTML", reply_markup=keys)
+            return
+        except TelegramBadRequest as exc:
+            if "file" not in exc.message.lower() and "photo" not in exc.message.lower():
+                raise
+            log.warning("Telegram rejected the referral photo")
     await _page(bot, chat_id, text, keys, callback)
 
 
