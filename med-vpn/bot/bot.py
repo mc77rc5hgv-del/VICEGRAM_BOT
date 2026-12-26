@@ -343,6 +343,9 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
         except ValueError:
             pass
     db.get_or_create_user(telegram_id, message.from_user.username, referred_by)
+    if command.args == "plans":
+        await cmd_subscribe(message)
+        return
     await _send_welcome(message.bot, message.chat.id, telegram_id)
 
 
