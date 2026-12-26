@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 os.environ.setdefault("BOT_TOKEN", "123456:FAKE_TOKEN_FOR_OFFLINE_TESTS")
@@ -17,11 +18,13 @@ import plans
 
 class SbpTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        temp = self.enterContext(tempfile.TemporaryDirectory())
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        temp = resources.enter_context(tempfile.TemporaryDirectory())
         config = type("Settings", (), {"db_path": str(Path(temp) / "db"),
                                        "referral_commission_rate": .1})()
-        self.enterContext(patch.object(db, "settings", config))
-        self.enterContext(patch.object(bot, "settings", type("Settings", (), {"admin_ids": {5}})()))
+        resources.enter_context(patch.object(db, "settings", config))
+        resources.enter_context(patch.object(bot, "settings", type("Settings", (), {"admin_ids": {5}})()))
         db.init_db()
         sbp.init()
         db.get_or_create_user(42, None)
