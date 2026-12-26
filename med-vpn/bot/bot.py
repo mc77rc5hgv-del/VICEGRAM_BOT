@@ -272,6 +272,10 @@ async def _send_referral(bot, chat_id, telegram_id, *, callback=None):
         f"Ваша ссылка для друзей\n<code>{escape(link)}</code>"
     )
     keys = kb.referral_menu(link, "https://t.me/" + settings.support_username.lstrip("@"))
+    await _referral_page(bot, chat_id, text, keys, callback)
+
+
+async def _referral_page(bot, chat_id, text, keys, callback=None):
     banner = branding.saved_photo(settings.db_path, bot.id, section="referral")
     if banner and len(text.encode("utf-16-le")) <= 2048:
         if callback is not None and callback.message.photo:
@@ -736,12 +740,12 @@ async def cb_purchase_history(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "referral_rules")
 async def cb_referral_rules(callback: CallbackQuery) -> None:
     await callback.answer()
-    await _screen(callback, ux.heading("Как получить бонус") +
+    await _referral_page(callback.bot, callback.message.chat.id, ux.heading("Как получить бонус") +
         "Отправьте другу приглашение. Важно, чтобы он впервые запустил бота по вашей ссылке.\n\n"
         f"После подтверждения покупки вам начислят <b>{settings.referral_commission_rate*100:g}%</b>. "
         "За один только переход бонусов нет. Для VPN нужна оплаченная подписка.\n\n"
         "Чтобы узнать доступную сумму и получить выплату, откройте «Бонусы» → «Выплаты».",
-        kb.menu([kb.button("←  Бонусы", "referral")], kb.home()))
+        kb.menu([kb.button("←  Бонусы", "referral")], kb.home()), callback)
 
 
 @router.callback_query(F.data == "plans")
