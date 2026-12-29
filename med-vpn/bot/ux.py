@@ -17,6 +17,7 @@ HAPP_DOWNLOADS = {
     "windows": (
         ("Windows x64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe"),
         ("Windows ARM64", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.arm64.exe"),
+        ("Happ с исправлениями Hysteria и TUN", "https://github.com/Happ-proxy/happ-desktop/releases/tag/4.9.6"),
     ),
     "macos": (
         ("Скачать для Mac", "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/Happ.macOS.universal.dmg"),
@@ -72,7 +73,8 @@ def guide(platform):
     notes = {
         "android": "Если Google Play недоступен, скачайте APK.",
         "ios": "В российском App Store выберите Happ Lite.",
-        "windows": "Для большинства ПК подойдёт x64. Для Windows на ARM выберите ARM64.",
+        "windows": "Для большинства ПК подойдёт x64. Для Windows на ARM выберите ARM64. "
+                   "Если старая версия не подключается, обновите Happ. На странице исправлений доступна предварительная сборка.",
         "macos": "Один установщик для Mac с Intel и Apple Silicon.",
     }
     return (heading(f"{device}  ·  шаг 2 из 2")

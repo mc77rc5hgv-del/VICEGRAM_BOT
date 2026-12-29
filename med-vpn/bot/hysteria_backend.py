@@ -1,4 +1,5 @@
 import hashlib
+import os
 import secrets
 import ssl
 import subprocess
@@ -66,8 +67,14 @@ def _cert_pin_sha256(cert_path: str) -> str:
     return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
 
 
+def uses_public_ca() -> bool:
+    return os.environ.get("MED_VPN_HYSTERIA_TLS_MODE", "pinned") == "webpki"
+
+
 def build_hysteria_uri(username: str, password: str, label: str) -> str:
     auth = f"{quote(username)}:{quote(password)}"
-    pin = _cert_pin_sha256(settings.hysteria_cert_path)
-    params = f"sni={quote(settings.hysteria_sni)}&pinSHA256={pin}"
+    params = f"sni={quote(settings.hysteria_sni)}"
+    if not uses_public_ca():
+        pin = _cert_pin_sha256(settings.hysteria_cert_path)
+        params += f"&pinSHA256={pin}"
     return f"hysteria2://{auth}@{settings.hysteria_server_endpoint}/?{params}#{quote(label)}"

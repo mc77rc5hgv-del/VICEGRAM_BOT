@@ -37,6 +37,23 @@ class DatabaseFixture:
 class RenderTests(DatabaseFixture,unittest.TestCase):
     def setUp(self): self.setup_db()
     def tearDown(self): self.cleanup_db()
+
+    def test_public_ca_route_preserves_sni_without_a_pin_or_tls_bypass(self):
+        env = {"MED_VPN_HYSTERIA_TLS_MODE": "webpki"}
+        route_settings = SimpleNamespace(hysteria_server_endpoint="127.0.0.1:443",
+                                         hysteria_sni="vpn.example.com")
+        with patch.dict(os.environ, env), patch.object(sub.hysteria_backend, "settings", route_settings):
+            self.uri.stop()
+            try:
+                body = sub.render(db.get_paid_client(1))
+                self.assertIn("sni=vpn.example.com", body)
+                self.assertNotIn("pinSHA256", body)
+                self.assertNotIn("insecure", body)
+            finally:
+                self.uri.start()
+        with self.assertRaises(ValueError):
+            sub.named_uri("hysteria2://u:p@vpn.example.com:443/?insecure=1", "test", require_pin=False)
+
     def test_title_expiry_support_and_stable_link(self):
         link=sub.personal_url(1)
         self.assertEqual(link,sub.personal_url(1))

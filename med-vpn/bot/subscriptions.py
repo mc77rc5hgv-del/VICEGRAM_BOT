@@ -27,7 +27,7 @@ def personal_url(telegram_id):
         raise ValueError("Paid subscription required")
     return origin+"/s/"+db.subscription_token(telegram_id)
 
-def named_uri(uri,title):
+def named_uri(uri,title, *, require_pin=True):
     if not isinstance(uri,str) or any(ord(c)<32 or ord(c)==127 for c in uri):
         raise ValueError("Invalid VPN URI")
     p=urlsplit(uri)
@@ -35,9 +35,9 @@ def named_uri(uri,title):
         raise ValueError("Expected authenticated Hysteria URI")
     query=parse_qs(p.query)
     pin=query.get("pinSHA256",[])
-    if len(pin)!=1 or not re.fullmatch(r"[a-fA-F0-9]{64}",pin[0].replace(":","")):
+    if (pin or require_pin) and (len(pin)!=1 or not re.fullmatch(r"[a-fA-F0-9]{64}",pin[0].replace(":",""))):
         raise ValueError("Pinned certificate required")
-    if any(k.lower() in ("insecure","allowinsecure") for k in query):
+    if any(k.lower() in ("insecure","allowinsecure","allow_insecure") for k in query):
         raise ValueError("TLS bypass flags not supported")
     return urlunsplit(p._replace(fragment=quote(title,safe="")))
 
@@ -64,7 +64,7 @@ def render(client):
     title=os.environ.get("MED_VPN_PRIMARY_TITLE",PRIMARY_TITLE)
     if not 1<=len(title)<=30 or any(ord(c)<32 for c in title): raise ValueError("Invalid primary title")
     primary=hysteria_backend.build_hysteria_uri(client.username,client.password,title)
-    uris=[named_uri(primary,title)]
+    uris=[named_uri(primary,title,require_pin=not hysteria_backend.uses_public_ca())]
     provisioned=db.subscription_routes(client.telegram_id)
     for node in additional_nodes():
         if node["enabled"] and node["id"] in provisioned:
