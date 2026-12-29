@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the MED VPN Netherlands IP certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/opt/med-vpn-nl-acme/bin/certbot renew --config-dir /etc/med-vpn-nl-acme --work-dir /var/lib/med-vpn-nl-acme --logs-dir /var/log/med-vpn-nl-acme --cert-name med-vpn-nl --no-random-sleep-on-renew --quiet
+ExecStartPost=/opt/vicegram-bot-src/med-vpn/bot/venv/bin/python /opt/vicegram-bot-src/med-vpn/server/primary_webpki.py refresh
