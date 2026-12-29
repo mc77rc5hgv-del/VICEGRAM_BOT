@@ -255,3 +255,35 @@ class RevocationWatchdogTests(StoreFixture, unittest.TestCase):
         restart = unittest.mock.Mock()
         self.assertFalse(enforce(self.store, {identity: 1, "disconnected": 0}, restart))
         restart.assert_not_called()
+
+
+class PublisherReuseTests(unittest.TestCase):
+    def test_only_acknowledged_unchanged_state_can_skip_ssh(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = Path(folder) / "key"
+            key.touch(mode=0o600)
+            state = {"issued_at": 1000, "users": [{"expires": 2000}]}
+            settings = SimpleNamespace(db_path=str(Path(folder) / "db"))
+            accepted = SimpleNamespace(returncode=0, stdout=b"SNAPSHOT_OK")
+            failed = SimpleNamespace(returncode=255, stdout=b"")
+            with patch.dict(os.environ, {"MED_VPN_EDGE_SSH_KEY": str(key)}), \
+                 patch.object(multinode, "settings", settings), \
+                 patch.object(multinode, "_last_ack", None), \
+                 patch.object(multinode, "snapshot", side_effect=lambda: json.dumps(state).encode()), \
+                 patch.object(multinode.subprocess, "run", return_value=accepted) as ssh:
+                multinode.sync_once()
+                state["issued_at"] += 1
+                multinode.ensure_synced()
+                self.assertEqual(ssh.call_count, 1)
+
+                state["users"][0]["expires"] += 1
+                ssh.return_value = failed
+                with self.assertRaises(multinode.SyncError):
+                    multinode.ensure_synced()
+
+                state["users"][0]["expires"] -= 1
+                ssh.return_value = accepted
+                multinode.ensure_synced()
+                self.assertEqual(ssh.call_count, 3)
+                multinode.sync_once()
+                self.assertEqual(ssh.call_count, 4)

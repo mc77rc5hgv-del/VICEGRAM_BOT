@@ -1038,12 +1038,17 @@ async def _expiry_sweep(bot):
 
 
 async def _edge_sync_loop():
+    retry_delay = 5
     while True:
         try:
             await _backend_call(multinode.sync_once)
         except (multinode.SyncError, ValueError):
-            log.error("Finland access synchronization will retry")
-        await asyncio.sleep(30)
+            log.warning("Finland access synchronization will retry in %ss", retry_delay)
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 20)
+        else:
+            retry_delay = 5
+            await asyncio.sleep(30)
 
 
 async def main() -> None:
@@ -1159,7 +1164,7 @@ async def cmd_admin_retry_payment(message):
 async def _send_subscription(bot,chat_id,client):
     if multinode.enabled():
         try:
-            await _backend_call(multinode.sync_once)
+            await _backend_call(multinode.ensure_synced)
         except (multinode.SyncError, ValueError):
             await bot.send_message(chat_id,"Серверы готовят ваш доступ. Оплата сохранена. Повторите получение ссылки чуть позже.")
             return

@@ -1,5 +1,6 @@
 """Publish paid-only, short-lived access snapshots to Finland over forced-command SSH."""
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -11,6 +12,12 @@ import db
 import hysteria_backend
 from config import settings
 from edge_snapshot import MAX_BYTES, validate
+
+# A recent acknowledgement is safe only for the exact same access state.
+# Renewals, revocations and transport changes all change this fingerprint.
+ACK_REUSE_SECONDS = 25
+_last_ack: tuple[bytes, float] | None = None
+
 
 class SyncError(RuntimeError):
     pass
@@ -49,7 +56,8 @@ def snapshot(now=None):
         raise SyncError("Snapshot capacity exceeded")
     return raw
 
-def _sync_once():
+def _sync_once(*, reuse_recent=False):
+    global _last_ack
     if not enabled():
         return
     key = Path(os.environ["MED_VPN_EDGE_SSH_KEY"])
@@ -66,23 +74,44 @@ def _sync_once():
                 if time.monotonic() >= deadline:
                     raise SyncError("Sync is busy")
                 time.sleep(.05)
+        raw = snapshot()
+        content = json.loads(raw)
+        del content["issued_at"]
+        key_stat = key.stat()
+        fingerprint = hashlib.sha256(json.dumps(
+            [str(key), key_stat.st_ino, key_stat.st_mtime_ns, content],
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode()).digest()
+        started = time.monotonic()
+        if reuse_recent and _last_ack:
+            previous, sent_at = _last_ack
+            if previous == fingerprint and started - sent_at < ACK_REUSE_SECONDS:
+                return
+        # A failed SSH attempt may have reached the edge before its reply was lost.
+        _last_ack = None
         try:
             result = subprocess.run(
                 ["ssh", "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
                  "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5",
                  "root@31.77.128.106"],
-                input=snapshot(), capture_output=True, timeout=15)
+                input=raw, capture_output=True, timeout=15)
             if result.returncode or result.stdout.strip() != b"SNAPSHOT_OK":
                 raise SyncError("Finland has not confirmed access")
+            _last_ack = fingerprint, started
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SyncError("Finland sync unavailable") from None
 
-def sync_once():
+def sync_once(*, reuse_recent=False):
     try:
-        return _sync_once()
+        return _sync_once(reuse_recent=reuse_recent)
     except SyncError:
         raise
     except Exception:
         # Keep retries alive on transient database/file/validation failures.
         # Do not expose subprocess arguments, snapshot data or OS exception contents.
         raise SyncError("Finland synchronization unavailable") from None
+
+
+def ensure_synced():
+    """Issue a link without reconnecting over SSH when the same state is acknowledged."""
+    return sync_once(reuse_recent=True)
